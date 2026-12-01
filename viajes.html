@@ -2601,7 +2601,8 @@ const Diario = (() => {
       const p = (D.placas || []).find(y => y.placa === x.placa);
       L.push(`• ${p?.descripcion ? p.descripcion + ' ' : ''}${x.placa}: ${x.chofer}${x.cam?.fecha === f && x.cam?.motivo ? ` (cambio: ${x.cam.motivo})` : ''}`);
       // Notas del chofer ese día (como en la tabla de camiones) y tickets de diésel de ese camión
-      const nv = notasDe(x.chofer), tk = (D.tickets || []).filter(t => t.placa === x.placa);
+      // Las notas de los viajes de material a la planta (Agregados) cuentan igual: cuántas hay, en papel y con foto
+      const nv = [...notasDe(x.chofer), ...plantaDe(x)], tk = (D.tickets || []).filter(t => t.placa === x.placa);
       L.push(nv.length ? `  Notas: ${pl(nv.length, 'viaje')}, ${nv.filter(v => v.entregado).length} en papel, ${pl(nv.filter(v => v.foto).length, 'foto')}` : '  Notas: sin viajes');
       L.push(tk.length ? `  Diésel: ${pl(tk.length, 'ticket')}, ${pl(tk.filter(t => t.foto).length, 'foto')}` : '  Diésel: sin carga');
     });
