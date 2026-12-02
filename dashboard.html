@@ -183,7 +183,6 @@ select:focus,input:focus{border-color:var(--amb)}
 /* Hoja interna de utilidad por cliente */
 .repu{width:816px;background:#fff;color:#000;font-family:'Inter',sans-serif;font-size:11px;padding:40px 48px 32px;box-sizing:border-box}
 .repu h1{font-size:18px;margin:0 0 2px}
-.repu .int{display:inline-block;background:#b91c1c;color:#fff;font-weight:700;font-size:11px;padding:3px 8px;margin:4px 0 10px}
 .repu .meta{font-size:12px;margin-bottom:12px;line-height:1.5}
 .repu .tot{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:14px}
 .repu .tot div{border:1px solid #000;padding:5px 7px}
@@ -1601,8 +1600,7 @@ function htmlUtilidad(d) {
     x.mermasProd.length ? `Merma ${f2(x.merma_tons)} t` : '',
     x.nomina_estimada ? 'Nómina estimada' : ''].filter(Boolean).join(' · ');
   return `<div class="repu">
-    <h1>Utilidad del cliente: ${esc(String(cliente).toUpperCase())}</h1>
-    <div class="int">USO INTERNO · NO SE ENTREGA AL CLIENTE</div>
+    <h1 style="margin-bottom:10px">Resumen del cliente: ${esc(String(cliente).toUpperCase())}</h1>
     <div class="meta">${filas.length} producci${filas.length!==1?'ones':'ón'} ${per}${desde || hasta ? ` (filtro: ${desde ? 'desde ' + fCortaRC(desde) : ''}${desde && hasta ? ' ' : ''}${hasta ? 'hasta ' + fCortaRC(hasta) : ''})` : ''}<br>
       Generado el ${fCortaRC(isoLocal(new Date()))}</div>
     <div class="tot">
@@ -1627,10 +1625,8 @@ function htmlUtilidad(d) {
       <td>${m(t.gs)}</td><td>${m(t.merma)}</td><td>${m(t.ut)}</td><td>${pct(t.margen)}</td><td></td></tr>
     </tbody></table>
     <div class="nota">
-      Gastos: insumos, material (agregados), otros gastos de la producción y nómina de la planta prorrateada en la semana.
-      Si la producción se hizo para varios clientes, se reparten según las toneladas de cada uno.<br>
-      Merma: toneladas que se hicieron y se desecharon (cliente "MERMA" en Producciones). No es ingreso: su costo se le carga a los
-      otros clientes de esa producción según sus toneladas, o al cliente que diga la columna merma_de.<br>
+      Gastos: insumos, material (agregados), otros gastos de la producción y nómina de la planta prorrateada en la semana.<br>
+      Merma: toneladas que se hicieron y se desecharon (cliente "MERMA" en Producciones).<br>
       ${d.estimada ? 'Nómina estimada: la semana en curso todavía no termina; puede cambiar.' : ''}
     </div>
   </div>`;
