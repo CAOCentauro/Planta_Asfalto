@@ -7,7 +7,7 @@
  * Sin IVA ni días de crédito por ahora: el atraso se mide por antigüedad.
  */
 const Cobranza = (() => {
-  const EXCLUIDOS = ['INTERNO'];               // no son clientes de venta
+  const EXCLUIDOS = ['INTERNO', 'MERMA'];      // no son clientes de venta (la merma se carga a sus clientes)
   const TOL = 0.5;                             // pesos: menos que esto se considera liquidado
   const TRAMOS = [[0, 15, '0–15 días'], [16, 30, '16–30 días'], [31, 60, '31–60 días'], [61, Infinity, 'Más de 60 días']];
 

@@ -169,6 +169,35 @@ select:focus,input:focus{border-color:var(--amb)}
 .rep-ct{position:absolute;left:92px;right:40px;top:62px;display:flex;gap:28px;font-size:11.5px;line-height:1.55}
 .rep-ct div{display:flex;align-items:center;gap:10px}
 .rep-ct a{color:#4ea3ff}
+/* Si el reporte no cabe en una hoja carta se compacta por pasos (ajustarHoja) */
+.rep.c1 .rep-head{padding-top:26px}
+.rep.c1 .rep-meta{margin-top:10px;gap:5px}
+.rep.c1 h3{margin:8px 0 4px}
+.rep.c1 .rep-nota{margin-bottom:4px}
+.rep.c1 .rep-body{padding-bottom:12px}
+.rep.c2 table{font-size:10px;line-height:1.15}
+.rep.c2 th,.rep.c2 td,.rep.c2 tr:last-child td{padding:1px 4px}
+.rep.c2 .rep-logo{height:62px}
+.rep.c2 .rep-logo b{font-size:50px}
+.rep.c2 .rep-logo img{height:64px}
+/* Hoja interna de utilidad por cliente */
+.repu{width:816px;background:#fff;color:#000;font-family:'Inter',sans-serif;font-size:11px;padding:40px 48px 32px;box-sizing:border-box}
+.repu h1{font-size:18px;margin:0 0 2px}
+.repu .int{display:inline-block;background:#b91c1c;color:#fff;font-weight:700;font-size:11px;padding:3px 8px;margin:4px 0 10px}
+.repu .meta{font-size:12px;margin-bottom:12px;line-height:1.5}
+.repu .tot{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:14px}
+.repu .tot div{border:1px solid #000;padding:5px 7px}
+.repu .tot span{display:block;font-size:9.5px;text-transform:uppercase}
+.repu .tot b{font-size:14px}
+.repu table{width:100%;border-collapse:collapse;font-size:10px;line-height:1.25}
+.repu th,.repu td{border:1px solid #000;padding:2px 4px;text-align:right;color:#000}
+.repu th{background:#eee;text-align:center}
+.repu td.l{text-align:left}
+.repu td{white-space:nowrap}
+.repu td.nt{white-space:normal;font-size:9px;text-align:left;width:30%}
+.repu tr.t td{font-weight:700;background:#ffff00}
+.repu .neg{color:#b91c1c}
+.repu .nota{font-size:9.5px;margin-top:10px;line-height:1.45}
 /* Estilo caocentauro.com: Outfit en títulos y números grandes; puntitos en lugar de íconos */
 .ph h2,.mv,.sb-logo strong,.lbox h1{font-family:var(--f-tit);font-weight:600;letter-spacing:-.01em}
 .ph h2{font-size:17px}.mv{font-size:26px}
@@ -244,6 +273,19 @@ select:focus,input:focus{border-color:var(--amb)}
     </div>
   </div>
   <div id="rp-body"></div>
+</div>
+    <div class="pn">
+  <div class="pnh">
+    <span>Reportes de un cliente</span>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <select id="rc-cli" onchange="renderRepCliente()" style="max-width:240px"></select>
+      <input type="date" id="rc-desde" oninput="renderRepCliente()" title="Desde (vacío = desde la primera producción)">
+      <input type="date" id="rc-hasta" oninput="renderRepCliente()" title="Hasta (vacío = hasta la última)">
+      <button class="ftb" onclick="descargarReportesCliente(this)">Todos sus reportes (PDF)</button>
+      <button class="ftb" onclick="descargarUtilidadCliente(this)">Utilidad del cliente (interno)</button>
+    </div>
+  </div>
+  <div id="rc-info" style="padding:10px 16px;font-size:12px;color:var(--muted)"></div>
 </div>
       </div>
   </section>
@@ -809,19 +851,23 @@ function std(arr) {
 function uniq(prods) {
   const m={};
   prods.forEach(p=>{
-        if(!m[p.id_prod]) m[p.id_prod]={...p,ingreso_total:0,gastos_insumos:0,gasto_material:0,otros_gastos:0,utilidad:0,tons_real:0,clientes:[]};
+        if(!m[p.id_prod]) m[p.id_prod]={...p,ingreso_total:0,gastos_insumos:0,gasto_material:0,otros_gastos:0,utilidad:0,tons_real:0,tons_merma:0,clientes:[]};
     m[p.id_prod].ingreso_total  += N(p.ingreso_total);
     m[p.id_prod].gastos_insumos += N(p.gastos_insumos);
     m[p.id_prod].gasto_material += N(p.gasto_material);
     m[p.id_prod].otros_gastos   += N(p.otros_gastos);
     m[p.id_prod].utilidad       += N(p.utilidad);
     m[p.id_prod].tons_real      += N(p.tons_real);
-    if(!m[p.id_prod].clientes.includes(p.cliente)) m[p.id_prod].clientes.push(p.cliente);
+    if (esMerma(p)) m[p.id_prod].tons_merma += N(p.tons_real);           // la merma no es cliente
+    else if(!m[p.id_prod].clientes.includes(p.cliente)) m[p.id_prod].clientes.push(p.cliente);
   });
     return Object.values(m)
     .map(x => ({ ...x, margen: x.ingreso_total > 0 ? x.utilidad / x.ingreso_total : null }))
     .sort((a,b)=>a.fecha.localeCompare(b.fecha));
 }
+
+// Clientes de una producción para listas; la merma se nombra aparte
+const cliTxt = p => p.clientes.join(', ') + (p.tons_merma ? ` + merma ${f2(p.tons_merma)} t` : '');
 
 function mesAct(arr,f='fecha') {
   const n=new Date();
@@ -937,7 +983,7 @@ function resumen() {
 
   document.getElementById('r-met').innerHTML=`
     <div class="mc"><div class="ml">Última producción</div>
-      <div class="mv" style="font-size:17px">${last?.clientes?.join(', ')||'—'}</div>
+      <div class="mv" style="font-size:17px">${last ? cliTxt(last) : '—'}</div>
       <div class="ms">${last?.fecha||'—'} · ${f2(last?.tons_real)} ton</div></div>
     <div class="mc"><div class="ml">Toneladas este mes</div>
       <div class="mv">${f2(tonsMes)}</div>
@@ -956,7 +1002,7 @@ function resumen() {
     <table><thead><tr><th>ID</th><th>Fecha</th><th>Cliente(s)</th>
       <th class="rt">Tons</th><th class="rt">Ingreso</th><th class="rt">Margen</th></tr></thead><tbody>
     ${l5.map(p=>`<tr>
-      <td class="amb">${p.id_prod}</td><td>${p.fecha}</td><td>${p.clientes.join(', ')}</td>
+      <td class="amb">${p.id_prod}</td><td>${p.fecha}</td><td>${cliTxt(p)}</td>
       <td class="rt">${f2(p.tons_real)}</td><td class="rt">${$(p.ingreso_total)}</td>
       <td class="rt ${N(p.margen)>=.35?'pos':N(p.margen)>=.2?'':'neg'}">${fp(p.margen)}</td>
     </tr>`).join('')}</tbody></table>`;
@@ -967,10 +1013,11 @@ function resumen() {
   const prevSel = rpSel.value;
   const allU = uniq(D.producciones||[]).reverse();
   rpSel.innerHTML = allU.map(p =>
-    `<option value="${p.id_prod}">${p.id_prod} · ${p.fecha.slice(0,10)} · ${p.clientes.join(', ')}</option>`
+    `<option value="${p.id_prod}">${p.id_prod} · ${p.fecha.slice(0,10)} · ${cliTxt(p)}</option>`
   ).join('');
     if (prevSel && allU.some(p => p.id_prod === prevSel)) rpSel.value = prevSel;
   renderResumenProd();
+  llenarRepCliente();
 }
 
   function renderTanques() {
@@ -1051,7 +1098,8 @@ function renderResumenProd() {
 
   const prods    = (D.producciones||[]).filter(p => p.id_prod === id);
   const fecha    = F10(prods[0]?.fecha);
-  const clientes = [...new Set(prods.map(p => p.cliente))];
+  const clientes = [...new Set(prods.filter(p => !esMerma(p)).map(p => p.cliente))];
+  const { mermas } = datosReporte(id);
   const tonsTotal = prods.reduce((s,p) => s + N(p.tons_real), 0);
 
   const ins = (D.insumos||[])
@@ -1065,6 +1113,7 @@ function renderResumenProd() {
       <span style="color:var(--muted)">${fecha}</span>
       <span>${clientes.join(' · ')}</span>
       <span class="amb" style="font-weight:600">${f2(tonsTotal)} ton producidas</span>
+      ${mermas.length ? `<span class="neg">${esc(notaMerma(mermas))}</span>` : ''}
     </div>
     <div class="tw">
       <table><thead><tr>
@@ -1184,7 +1233,9 @@ function datosReporte(id) {
   const gastos = N(p.gastos_insumos) + N(p.gasto_material) + N(p.otros_gastos) + N(p.nomina_prorrateada);
   const disc  = ins.map(r => ({ r, c: CONT_INFO[`${r.id_prod}|${r.insumo}|${r.uso}`] }))
                    .filter(x => x.c && Math.abs(x.c.merma) > 2);          // mismo umbral que Anomalías
-  return { id, p, filas, ins, tons, agrKg, otros, gastos, disc, pago: pagoReporte(id, filas) };
+  // Renglones por cliente con la merma ya cargada (la fila MERMA no es cliente)
+  const { ventas, mermas } = repartoMerma(filasConNomina(filas));
+  return { id, p, filas, ventas, mermas, ins, tons, agrKg, otros, gastos, disc, pago: pagoReporte(id, filas) };
 }
 
 // Estado de pago de cada cliente de la producción: { nombre, c (su cuenta), g (el cargo de esta producción) }.
@@ -1211,8 +1262,12 @@ async function pagosParaReporte() {
   } catch(e) { if (e.code !== 'CANDADO' && e.code !== 'PERMISO') throw e; }
 }
 
+// "Merma: 8 t desechadas · $10,006.53 · se carga a FACTIS INGENIERÍA"
+const notaMerma = mermas => mermas.map(m => `Merma: ${f0(m.tons_real)} t desechadas · ${$(m.costo)} · `
+  + (m.a.length ? `se carga a ${m.a.join(', ')}${m.a.length > 1 ? ' (según sus toneladas)' : ''}` : 'sin cliente al que cargarla')).join(' · ');
+
 function htmlReporte(d) {
-  const { p, filas, ins, tons, agrKg, otros, gastos, disc, pago } = d;
+  const { p, ventas, mermas, ins, tons, agrKg, otros, gastos, disc, pago } = d;
   const [y, m, dd] = F10(p.fecha).split('-');
   const discKeys = new Set(disc.map(x => x.r.insumo+'|'+x.r.uso));
   const utilidad = N(p.ingreso_total) - gastos;
@@ -1239,17 +1294,19 @@ function htmlReporte(d) {
     + (N(p.nomina_prorrateada) ? `<tr><td>NÓMINA DE PRODUCCIÓN${p.nomina_estimada ? ' (ESTIMADA)' : ''}</td><td></td><td></td><td></td><td class="r">${money(p.nomina_prorrateada)}</td></tr>` : '')
     + `<tr><td class="nb" colspan="3"></td><td class="y">TOTAL</td><td class="y r">${money(gastos)}</td></tr>`;
 
-  // Con varios clientes: una fila por cliente (gastos prorrateados por toneladas) + total
-  const varios = filas.length > 1;
+  // Con varios clientes: una fila por cliente (gastos prorrateados por toneladas, más la merma que se le carga) + total
+  const varios = ventas.length > 1;
   const finFila = (pedido, precio, ing, gs, cli) => {
     const ut = ing - gs;
     return `<tr>${varios?`<td>${cli}</td>`:''}<td>${f0(pedido)} Tons</td><td>$${f2(precio)}</td><td>${money(ing)}</td>
       <td class="r">${money(gs)}</td><td class="y">${money(ut)}</td><td class="y">${ing ? (ut/ing*100).toFixed(2)+'%' : '—'}</td></tr>`;
   };
-  const fin = (varios ? filas.map(f => finFila(f.tons_pedido, f.precio_venta, N(f.ingreso_total),
-                          tons ? gastos*N(f.tons_real)/tons : 0, f.cliente)).join('') : '')
-    + (varios ? finFila(filas.reduce((s,f)=>s+N(f.tons_pedido),0), tons ? N(p.ingreso_total)/tons : 0, N(p.ingreso_total), gastos, '<b>TOTAL</b>')
-              : finFila(filas[0].tons_pedido, filas[0].precio_venta, N(p.ingreso_total), gastos));
+  const tonsV = ventas.reduce((s,f)=>s+N(f.tons_real),0);
+  const fin = !ventas.length ? finFila(0, 0, 0, gastos)
+    : (varios ? ventas.map(f => finFila(f.tons_pedido, f.precio_venta, N(f.ingreso_total), f.gastos_cliente, f.cliente)).join('') : '')
+    + (varios ? finFila(ventas.reduce((s,f)=>s+N(f.tons_pedido),0), tonsV ? N(p.ingreso_total)/tonsV : 0, N(p.ingreso_total), gastos, '<b>TOTAL</b>')
+              : finFila(ventas[0].tons_pedido, ventas[0].precio_venta, N(p.ingreso_total), gastos));
+  const tonsMerma = mermas.reduce((s,m)=>s+N(m.tons_real),0);
 
   const tablaDisc = disc.length ? `
     <h3>DISCREPANCIAS DE INSUMOS</h3>
@@ -1292,7 +1349,7 @@ function htmlReporte(d) {
       <div class="rep-meta">
         <div>REPORTE DE PRODUCCION DEL ${+dd} DE ${MESES[+m-1]} ${y}</div>
         <div>CLIENTE: ${p.clientes.join(', ').toUpperCase()}</div>
-        <div>PRODUCCION: ${f0(tons)} TONELADAS</div>
+        <div>PRODUCCION: ${f0(tons)} TONELADAS${tonsMerma ? ` (INCLUYE ${f0(tonsMerma)} DE MERMA)` : ''}</div>
       </div>
     </div>
     <div class="rep-body">
@@ -1308,6 +1365,7 @@ function htmlReporte(d) {
       <h3>FINANCIERO</h3>
       <table><thead><tr>${varios?'<th>CLIENTE</th>':''}<th>PEDIDO</th><th>PRECIO/TON</th><th>INGRESO</th><th>GASTOS</th><th>UTILIDAD</th><th>MARGEN</th></tr></thead>
         <tbody>${fin}</tbody></table>
+      ${mermas.length ? `<div class="rep-nota" style="margin-top:4px">${esc(notaMerma(mermas))}</div>` : ''}
       ${tablaPago}
       ${tablaDisc}
     </div>
@@ -1340,6 +1398,33 @@ let REP_CACHE = null;   // {id, file} último PDF generado, para compartir al se
 
 const nombreReporte = id => `Reporte_produccion_${id.replace(/^PROD-/,'').replace(/-1$/,'')}.pdf`;
 
+// Cada reporte va en UNA hoja carta (816 × 1056 px). Si no cabe se compacta por pasos: menos aire (c1),
+// tablas más apretadas (c2) y, si aún no cabe, se reduce el cuerpo (nunca debajo de 60%).
+const HOJA_ALTO = 1050;
+function ajustarHoja(rep) {
+  for (const c of ['c1', 'c2']) { if (rep.offsetHeight <= HOJA_ALTO) return; rep.classList.add(c); }
+  const extra = rep.offsetHeight - HOJA_ALTO;
+  if (extra <= 0) return;
+  const body = rep.querySelector('.rep-body'), h = body.offsetHeight, k = Math.max(.6, (h - extra) / h);
+  Object.assign(body.style, { transform:`scale(${k})`, transformOrigin:'top center', marginBottom:`-${Math.ceil(h * (1 - k))}px` });
+}
+const OPC_PDF = {
+  margin: 0,
+  image: { type:'jpeg', quality:.95 },
+  html2canvas: { scale:2, backgroundColor:'#ffffff' },
+  jsPDF: { unit:'in', format:'letter', orientation:'portrait' },
+  pagebreak: { mode:['css','legacy'], avoid:'tr' }
+};
+// Pone el HTML fuera de la pantalla, carga el generador de PDF, corre fn(wrap) y lo quita al terminar
+async function conHtmlFuera(html, fn) {
+  const wrap = document.createElement('div');
+  wrap.className = 'rep-wrap';
+  wrap.innerHTML = html;
+  document.body.appendChild(wrap);
+  try { if (!window.html2pdf) await cargarScript(H2P_URL); return await fn(wrap); }
+  finally { wrap.remove(); }
+}
+
 // Genera el PDF del reporte y lo devuelve como File
 async function pdfReporte(id) {
   // Si se abrieron o se cerraron los pagos (candado), se vuelve a generar
@@ -1349,14 +1434,9 @@ async function pdfReporte(id) {
   wrap.innerHTML = htmlReporte(datosReporte(id));
   document.body.appendChild(wrap);
   try {
+    ajustarHoja(wrap.firstElementChild);
     if (!window.html2pdf) await cargarScript(H2P_URL);
-    const blob = await html2pdf().set({
-      margin: 0,
-      image: { type:'jpeg', quality:.95 },
-      html2canvas: { scale:2, backgroundColor:'#ffffff' },
-      jsPDF: { unit:'in', format:'letter', orientation:'portrait' },
-      pagebreak: { mode:['css','legacy'], avoid:'tr' }
-    }).from(wrap.firstElementChild).outputPdf('blob');
+    const blob = await html2pdf().set(OPC_PDF).from(wrap.firstElementChild).outputPdf('blob');
     const file = new File([blob], nombreReporte(id), { type:'application/pdf' });
     REP_CACHE = { id, file, pagos: !!D.pagos };
     return file;
@@ -1370,7 +1450,7 @@ function bajarArchivo(file) {
 
 // Resumen en texto para el mensaje de WhatsApp
 function textoReporte(id) {
-  const { p, tons, gastos, disc, pago } = datosReporte(id);
+  const { p, tons, gastos, disc, pago, mermas } = datosReporte(id);
   const [y, m, dd] = F10(p.fecha).split('-');
   const ing = N(p.ingreso_total), ut = ing - gastos;
   const TOL = Cobranza.TOL;
@@ -1381,6 +1461,7 @@ function textoReporte(id) {
     `*Reporte de producción — ${+dd} de ${MESES[+m-1].toLowerCase()} ${y}*`,
     `Cliente: ${p.clientes.join(', ')}`,
     `Producción: ${f0(tons)} toneladas`,
+    ...(mermas.length ? [notaMerma(mermas)] : []),
     `Ingreso: ${$(ing)}`,
     `Gastos: ${$(gastos)}`,
     `Utilidad: ${$(ut)}${ing ? ` (${(ut/ing*100).toFixed(2)}%)` : ''}`,
@@ -1430,6 +1511,153 @@ function enviarWhatsApp(btn) {
     if (win) win.location.href = url; else location.href = url;
   });
 }
+
+// ══════════════════════════════════════════
+//  REPORTES DE UN CLIENTE (un PDF con todos) · UTILIDAD DEL CLIENTE (interno)
+// ══════════════════════════════════════════
+const enRangoRC = (f, desde, hasta) => (!desde || f >= desde) && (!hasta || f <= hasta);
+const nomArchivo = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+const fCortaRC = f => { const [y, m, d] = F10(f).split('-'); return `${+d}-${MESES[+m-1].slice(0,3).toLowerCase()}-${y}`; };
+const idsArch = id => id.replace(/^PROD-/,'').replace(/-1$/,'');
+
+// Producciones donde el cliente compró (las de merma cargada sin compra no son reportes suyos)
+function idsCliente(cliente, desde, hasta) {
+  const k = cliKey(cliente);
+  const ids = {};
+  (D.producciones||[]).filter(p => cliKey(p.cliente) === k && enRangoRC(F10(p.fecha), desde, hasta))
+    .forEach(p => ids[p.id_prod] = F10(p.fecha));
+  return Object.keys(ids).sort((a, b) => ids[a].localeCompare(ids[b]) || a.localeCompare(b));
+}
+
+function llenarRepCliente() {
+  const sel = document.getElementById('rc-cli');
+  if (!sel) return;
+  const prev = sel.value, tons = {};
+  (D.producciones||[]).filter(p => p.cliente && !CLIENTES_EXCLUIDOS.includes(cliKey(p.cliente)))
+    .forEach(p => { const k = String(p.cliente).trim(); tons[k] = (tons[k]||0) + N(p.tons_real); });
+  const lista = Object.keys(tons).sort((a, b) => tons[b] - tons[a]);
+  sel.innerHTML = lista.map(c => `<option value="${esc(c)}">${esc(c)} · ${f2(tons[c])} t</option>`).join('');
+  if (prev && lista.includes(prev)) sel.value = prev;
+  renderRepCliente();
+}
+const valRC = () => ({ cliente: document.getElementById('rc-cli').value,
+  desde: document.getElementById('rc-desde').value, hasta: document.getElementById('rc-hasta').value });
+function renderRepCliente() {
+  const el = document.getElementById('rc-info');
+  if (!el || !D) return;
+  const { cliente, desde, hasta } = valRC();
+  const ids = cliente ? idsCliente(cliente, desde, hasta) : [];
+  const fechas = ids.map(id => F10((D.producciones||[]).find(p => p.id_prod === id).fecha));
+  el.innerHTML = ids.length
+    ? `${ids.length} reporte${ids.length!==1?'s':''} de producción, del ${fCortaRC(fechas[0])} al ${fCortaRC(fechas[fechas.length-1])} · cada uno en su hoja.
+       La utilidad es un archivo aparte, solo para uso interno.`
+    : 'Ese cliente no tiene producciones en esas fechas.';
+}
+
+// Un PDF con todos los reportes del cliente, cada uno en su propia hoja
+async function pdfCliente(cliente, desde, hasta) {
+  const ids = idsCliente(cliente, desde, hasta);
+  if (!ids.length) throw new Error('ese cliente no tiene producciones en esas fechas');
+  return conHtmlFuera(ids.map(id => htmlReporte(datosReporte(id))).join(''), async wrap => {
+    const reps = [...wrap.children];
+    reps.forEach(ajustarHoja);
+    const opc = { ...OPC_PDF, html2canvas:{ scale: reps.length > 40 ? 1.5 : 2, backgroundColor:'#ffffff' } };
+    let w = html2pdf().set(opc).from(reps[0]).toPdf();
+    reps.slice(1).forEach(el => { w = w.get('pdf').then(pdf => pdf.addPage()).from(el).toContainer().toCanvas().toPdf(); });
+    const blob = await w.outputPdf('blob');
+    const rango = idsArch(ids[0]) + (ids.length > 1 ? '_a_' + idsArch(ids[ids.length-1]) : '');
+    return new File([blob], `Reportes_${nomArchivo(cliente)}_${rango}.pdf`, { type:'application/pdf' });
+  });
+}
+
+// Ingresos, gastos (prorrateados por toneladas en producciones compartidas), merma cargada y utilidad, por producción
+function datosUtilidadCliente(cliente, desde, hasta) {
+  const k = cliKey(cliente);
+  const { ventas, mermas } = repartoMerma(filasConNomina(D.producciones||[]));
+  const filas = ventas.filter(v => cliKey(v.cliente) === k && enRangoRC(F10(v.fecha), desde, hasta))
+    .sort((a, b) => F10(a.fecha).localeCompare(F10(b.fecha)) || a.id_prod.localeCompare(b.id_prod))
+    .map(v => {
+      const todos = (D.producciones||[]).filter(p => p.id_prod === v.id_prod);
+      const otros = [...new Set(todos.filter(p => !esMerma(p) && cliKey(p.cliente) !== k).map(p => p.cliente))];
+      const tonsProd = todos.reduce((s,p) => s + N(p.tons_real), 0);
+      const mermasProd = mermas.filter(m => m.id_prod === v.id_prod && m.a.some(a => cliKey(a) === k));
+      return { ...v, otros, tonsProd, mermasProd, gastos_propios: costoFila(v) };
+    });
+  const sum = f => filas.reduce((s, x) => s + N(f(x)), 0);
+  const t = { tons: sum(x => x.tons_real), ing: sum(x => x.ingreso_total), gs: sum(x => x.gastos_propios),
+              merma: sum(x => x.merma_cargada), mermaT: sum(x => x.merma_tons), ut: sum(x => x.utilidad_cliente) };
+  t.gsTot = t.gs + t.merma;
+  t.margen = t.ing > 0 ? t.ut / t.ing : null;
+  return { cliente, desde, hasta, filas, t, estimada: filas.some(x => x.nomina_estimada) };
+}
+
+function htmlUtilidad(d) {
+  const { cliente, desde, hasta, filas, t } = d;
+  const m = v => $(v), pct = v => v == null ? '—' : (v*100).toFixed(1) + '%';
+  const per = filas.length ? `del ${fCortaRC(filas[0].fecha)} al ${fCortaRC(filas[filas.length-1].fecha)}` : '';
+  const nota = x => [
+    x.solo_merma ? 'Sin venta: solo se le carga merma' : '',
+    x.otros.length ? `Compartida con ${x.otros.join(', ')}: gastos según toneladas (${f2(x.tons_real)} de ${f2(x.tonsProd)} t)` : '',
+    x.mermasProd.length ? `Merma ${f2(x.merma_tons)} t` : '',
+    x.nomina_estimada ? 'Nómina estimada' : ''].filter(Boolean).join(' · ');
+  return `<div class="repu">
+    <h1>Utilidad del cliente: ${esc(String(cliente).toUpperCase())}</h1>
+    <div class="int">USO INTERNO · NO SE ENTREGA AL CLIENTE</div>
+    <div class="meta">${filas.length} producci${filas.length!==1?'ones':'ón'} ${per}${desde || hasta ? ` (filtro: ${desde ? 'desde ' + fCortaRC(desde) : ''}${desde && hasta ? ' ' : ''}${hasta ? 'hasta ' + fCortaRC(hasta) : ''})` : ''}<br>
+      Generado el ${fCortaRC(isoLocal(new Date()))}</div>
+    <div class="tot">
+      <div><span>Toneladas vendidas</span><b>${f2(t.tons)}</b></div>
+      <div><span>Ingresos</span><b>${m(t.ing)}</b></div>
+      <div><span>Gastos de sus producciones</span><b>${m(t.gs)}</b></div>
+      <div><span>Merma cargada${t.mermaT ? ` (${f2(t.mermaT)} t)` : ''}</span><b>${m(t.merma)}</b></div>
+      <div><span>Gastos totales</span><b>${m(t.gsTot)}</b></div>
+      <div><span>Utilidad</span><b class="${t.ut < 0 ? 'neg' : ''}">${m(t.ut)}</b></div>
+      <div><span>Margen</span><b>${pct(t.margen)}</b></div>
+      <div><span>Precio promedio</span><b>${t.tons ? m(t.ing / t.tons) + '/t' : '—'}</b></div>
+    </div>
+    <table><thead><tr><th>Fecha</th><th>Producción</th><th>Tons</th><th>$/ton</th><th>Ingreso</th><th>Gastos</th><th>Merma</th>
+      <th>Utilidad</th><th>Margen</th><th>Nota</th></tr></thead><tbody>
+    ${filas.map(x => { const ing = N(x.ingreso_total); return `<tr>
+      <td class="l" style="white-space:nowrap">${fCortaRC(x.fecha)}</td><td class="l">${esc(x.id_prod)}</td>
+      <td>${f2(x.tons_real)}</td><td>${x.precio_venta != null ? f2(x.precio_venta) : '—'}</td><td>${m(ing)}</td>
+      <td>${m(x.gastos_propios)}</td><td>${x.merma_cargada ? m(x.merma_cargada) : '—'}</td>
+      <td class="${x.utilidad_cliente < 0 ? 'neg' : ''}">${m(x.utilidad_cliente)}</td><td>${pct(ing > 0 ? x.utilidad_cliente / ing : null)}</td>
+      <td class="nt">${esc(nota(x))}</td></tr>`; }).join('')}
+    <tr class="t"><td class="l" colspan="2">TOTAL</td><td>${f2(t.tons)}</td><td>${t.tons ? f2(t.ing / t.tons) : '—'}</td><td>${m(t.ing)}</td>
+      <td>${m(t.gs)}</td><td>${m(t.merma)}</td><td>${m(t.ut)}</td><td>${pct(t.margen)}</td><td></td></tr>
+    </tbody></table>
+    <div class="nota">
+      Gastos: insumos, material (agregados), otros gastos de la producción y nómina de la planta prorrateada en la semana.
+      Si la producción se hizo para varios clientes, se reparten según las toneladas de cada uno.<br>
+      Merma: toneladas que se hicieron y se desecharon (cliente "MERMA" en Producciones). No es ingreso: su costo se le carga a los
+      otros clientes de esa producción según sus toneladas, o al cliente que diga la columna merma_de.<br>
+      ${d.estimada ? 'Nómina estimada: la semana en curso todavía no termina; puede cambiar.' : ''}
+    </div>
+  </div>`;
+}
+
+async function pdfUtilidad(cliente, desde, hasta) {
+  const d = datosUtilidadCliente(cliente, desde, hasta);
+  if (!d.filas.length) throw new Error('ese cliente no tiene producciones en esas fechas');
+  return conHtmlFuera(htmlUtilidad(d), async wrap => {
+    const blob = await html2pdf().set(OPC_PDF).from(wrap.firstElementChild).outputPdf('blob');
+    return new File([blob], `Utilidad_INTERNO_${nomArchivo(cliente)}.pdf`, { type:'application/pdf' });
+  });
+}
+
+async function accionCliente(btn, fn) {
+  const { cliente, desde, hasta } = valRC();
+  if (!cliente || !D) return;
+  const txt = btn.dataset.txt || (btn.dataset.txt = btn.textContent);
+  btn.disabled = true; btn.textContent = 'Generando…'; bar(true);
+  try { bajarArchivo(await fn(cliente, desde, hasta)); }
+  catch(e) { alert('No se pudo generar: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = txt; bar(false); }
+}
+function descargarReportesCliente(btn) {
+  accionCliente(btn, async (c, d, h) => { await pagosParaReporte(); return pdfCliente(c, d, h); });
+}
+function descargarUtilidadCliente(btn) { accionCliente(btn, pdfUtilidad); }
 
 // ══════════════════════════════════════════
 //  RENDIMIENTOS
@@ -1666,6 +1894,40 @@ function filasConNomina(rows) {
   });
 }
 
+// ── Merma ──────────────────────────────────
+// Una fila con cliente MERMA (toneladas que se hicieron y se desecharon) no es venta ni cliente: su costo
+// (insumos, material, otros gastos y nómina de sus toneladas) se le carga a los otros clientes de la misma
+// producción según sus toneladas. Si la fila trae merma_de (columna opcional al final de Producciones),
+// se le carga completa a ese cliente, aunque no esté en esa producción.
+const cliKey  = s => String(s || '').trim().toUpperCase();
+const esMerma = p => cliKey(p.cliente) === 'MERMA';
+const costoFila = p => N(p.gastos_insumos) + N(p.gasto_material) + N(p.otros_gastos) + N(p.nomina_prorrateada);
+// rows: renglones por cliente ya pasados por filasConNomina. Devuelve:
+//   ventas: los renglones de clientes, cada uno con merma_cargada ($), merma_tons, gastos_cliente (sus gastos
+//           + la merma) y utilidad_cliente. Un cliente de merma_de que no está en esa producción sale como
+//           renglón sin venta (solo_merma).
+//   mermas: cada fila MERMA con su costo y a quién se cargó ([] = a nadie: no hay otros clientes ni merma_de)
+function repartoMerma(rows) {
+  const ventas = rows.filter(p => !esMerma(p)).map(p => ({ ...p, merma_cargada:0, merma_tons:0 }));
+  const mermas = rows.filter(esMerma).map(m => {
+    const costo = costoFila(m), de = cliKey(m.merma_de);
+    let dest = ventas.filter(v => v.id_prod === m.id_prod && (!de || cliKey(v.cliente) === de));
+    if (de && !dest.length) {
+      const nombre = rows.find(p => !esMerma(p) && cliKey(p.cliente) === de)?.cliente || de;   // como está escrito en sus ventas
+      const v = { id_prod:m.id_prod, fecha:m.fecha, cliente:nombre, mezcla:m.mezcla, tons_pedido:0, tons_real:0,
+                  precio_venta:null, ingreso_total:0, gastos_insumos:0, gasto_material:0, otros_gastos:0, nomina_prorrateada:0,
+                  nomina_estimada:m.nomina_estimada, utilidad:0, utilidad_real:0, merma_cargada:0, merma_tons:0, solo_merma:true };
+      ventas.push(v); dest = [v];
+    }
+    const t = dest.reduce((s,v) => s + N(v.tons_real), 0);
+    dest.forEach(v => { const f = t > 0 ? N(v.tons_real)/t : 1/dest.length;
+                        v.merma_cargada += costo*f; v.merma_tons += N(m.tons_real)*f; });
+    return { ...m, costo, a: [...new Set(dest.map(v => v.cliente))] };
+  });
+  ventas.forEach(v => { v.gastos_cliente = costoFila(v) + v.merma_cargada; v.utilidad_cliente = N(v.utilidad_real) - v.merma_cargada; });
+  return { ventas, mermas };
+}
+
 // ── Filtros de Financiero ─────────────────
 const FIN_PER_DEFAULT = 'mes';     // periodo al abrir: 'mes' | 'mesant' | '30' | 'todo'
 let FP_EXCL = new Set();           // producciones desmarcadas en el dropdown
@@ -1717,7 +1979,7 @@ function renderFpList() {
   document.getElementById('fp-list').innerHTML = lista.length
     ? lista.map(p => `<label class="dd-item">
         <input type="checkbox" value="${p.id_prod}" ${FP_EXCL.has(p.id_prod)?'':'checked'} onchange="fpToggle(this)">
-        <span class="dd-f">${p.fecha}</span><span>${p.clientes.join(', ')}</span>
+        <span class="dd-f">${p.fecha}</span><span>${cliTxt(p)}</span>
         <span style="margin-left:auto;color:var(--muted)">${f2(p.tons_real)} t</span>
       </label>`).join('')
     : '<div class="empty" style="padding:16px">Sin producciones en el periodo</div>';
@@ -1803,7 +2065,7 @@ function renderFin() {
         ${ordenar(prods,'fin').map(p=>{
       const mgR = N(p.ingreso_total)>0 ? N(p.utilidad_real)/N(p.ingreso_total) : 0;
       return `<tr class="${selCls('fin',p.id_prod)}" onclick="selRow('fin','${p.id_prod}')">
-        <td class="amb">${p.id_prod}</td><td>${p.fecha.slice(0,10)}</td><td>${p.clientes.join(', ')}</td>
+        <td class="amb">${p.id_prod}</td><td>${p.fecha.slice(0,10)}</td><td>${cliTxt(p)}</td>
         <td class="rt">${$(p.ingreso_total)}</td>
         <td class="rt neg">${$(N(p.gastos_insumos)+N(p.gasto_material))}</td>
         <td class="rt neg">${N(p.nomina_prorrateada)>0?$(p.nomina_prorrateada)+estTag(p):'—'}</td>
@@ -1836,7 +2098,7 @@ function renderFinChart(prods) {
 // ══════════════════════════════════════════
 //  CLIENTES
 // ══════════════════════════════════════════
-const CLIENTES_EXCLUIDOS = ['INTERNO'];   // no se consideran clientes de venta
+const CLIENTES_EXCLUIDOS = ['INTERNO', 'MERMA'];   // no se consideran clientes de venta (la merma se carga a sus clientes)
 let CLI_MODE = 'tons';
 
 function clientes() {
@@ -1870,18 +2132,19 @@ function renderClientes() {
 
   // Agregado por cliente: volúmenes del periodo · recencia y frecuencia con todo el histórico
   const m = {};
-  filasConNomina(D.producciones||[])
+  // La utilidad de cada cliente ya lleva restada la merma que se le carga
+  repartoMerma(filasConNomina(D.producciones||[])).ventas
     .filter(p => p.cliente && !CLIENTES_EXCLUIDOS.includes(String(p.cliente).trim().toUpperCase()))
     .forEach(p => {
-      const k = String(p.cliente).trim();
-      const c = m[k] = m[k] || { cliente:k, fechas:new Set(), ids:new Set(), idsPer:new Set(), tons:0, ing:0, util:0 };
-      c.fechas.add(F10(p.fecha)); c.ids.add(p.id_prod);
+      const k = cliKey(p.cliente);
+      const c = m[k] = m[k] || { cliente:String(p.cliente).trim(), fechas:new Set(), ids:new Set(), idsPer:new Set(), tons:0, ing:0, util:0 };
+      if (!p.solo_merma) { c.fechas.add(F10(p.fecha)); c.ids.add(p.id_prod); }
       if (!desde || F10(p.fecha) >= desde) {
-        c.tons += N(p.tons_real); c.ing += N(p.ingreso_total); c.util += N(p.utilidad_real); c.idsPer.add(p.id_prod);
+        c.tons += N(p.tons_real); c.ing += N(p.ingreso_total); c.util += p.utilidad_cliente; if (!p.solo_merma) c.idsPer.add(p.id_prod);
       }
     });
 
-  const lista = Object.values(m).map(c => {
+  const lista = Object.values(m).filter(c => c.ids.size).map(c => {
     const f = [...c.fechas].sort();
     const ult = f[f.length-1];
     const x = { ...c, n:c.ids.size, nPer:c.idsPer.size, ult, dias:diasEntre(ult, hoy),
