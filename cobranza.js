@@ -42,8 +42,10 @@ const Cobranza = (() => {
       c.pagos.sort((a, b) => porFecha(a, b, 'id_pago'));
       // 1) Pagos que dicen a qué producción van
       c.pagos.filter(p => p.aplicado_a).forEach(p => { const g = c.cargos.find(x => x.id_prod === p.aplicado_a); if (g) aplicar(p, g); });
-      // 2) Lo que sobre y los pagos sin destino: a lo más antiguo
-      c.pagos.forEach(p => { for (const g of c.cargos) { if (p.resto <= 0.005) break; aplicar(p, g); } });
+      // 2) Lo que sobre y los pagos sin destino: a lo más antiguo. Un pago de toneladas sin reporte de producción
+      //    (tons_sin_prod) que todavía no se liga a su producción no paga otras: queda a favor hasta que se ligue
+      const sinReporte = p => N(p.tons_sin_prod) > 0 && !c.cargos.some(x => x.id_prod === p.aplicado_a);
+      c.pagos.filter(p => !sinReporte(p)).forEach(p => { for (const g of c.cargos) { if (p.resto <= 0.005) break; aplicar(p, g); } });
 
       const producido = c.cargos.reduce((s, g) => s + g.importe, 0);
       const pagado    = c.pagos.reduce((s, p) => s + p.monto, 0);
@@ -58,7 +60,7 @@ const Cobranza = (() => {
       const saldo = producido - pagado;
       const masViejo = pendientes.length ? Math.max(...pendientes.map(g => g.dias)) : 0;
       return {
-        ...c, producido, pagado, saldo, tramos, pendientes, masViejo,
+        ...c, producido, pagado, saldo, tramos, pendientes, masViejo, sinReporte: c.pagos.filter(sinReporte),
         aFavor: c.pagos.reduce((s, p) => s + p.resto, 0),
         ultimoPago: c.pagos.length ? c.pagos[c.pagos.length - 1].fecha : null,
         estado: saldo < -TOL ? { t:'Saldo a favor', cls:'tb' }

@@ -58,6 +58,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--amb);outline-off
 .hist .cps{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center;margin-top:4px;padding:0;border:none}
 .btn-cp{font:inherit;font-size:13px;padding:4px 9px;border:1px solid var(--bd);border-radius:6px;background:transparent;color:var(--text);cursor:pointer}
 .hist .anul{opacity:.55;text-decoration:line-through}
+.sinrep{font-size:12px;margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.sinrep select{flex:1;min-width:180px}
 </style>
 <link rel="stylesheet" href="estilo.css">
 </head>
@@ -98,6 +100,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--amb);outline-off
     </div>
     <div class="f"><label>¿A qué producción se aplica?</label><select id="aplicado"></select>
       <div class="hint">Si no se sabe, déjalo en automático: se paga primero lo más antiguo.</div></div>
+    <div class="f"><label>Toneladas pagadas sin reporte de producción (opcional)</label><input id="tons" inputmode="decimal" placeholder="Ej. 400">
+      <div class="hint">Solo si pagaron toneladas que todavía no tienen su reporte de producción. El pago queda a favor y no paga otras
+        producciones; cuando se capture su producción, se liga en "Pagos de este cliente".</div></div>
     <div class="f"><label>Notas</label><textarea id="notas" placeholder="opcional"></textarea></div>
     <div class="f"><label>Comprobante (foto o PDF, opcional)</label><input type="file" id="comp" multiple>
       <div class="hint">Se guarda en Drive junto con el pago. Si llega después, se agrega en "Pagos de este cliente".</div></div>
@@ -172,6 +177,7 @@ function recolectar() {
     referencia: $('#referencia').value.trim(),
     aplicado_a: $('#aplicado').value,
     notas: $('#notas').value.trim(),
+    tons_sin_prod: num($('#tons').value) || 0,
   };
 }
 
@@ -206,13 +212,47 @@ function pintarPagosCli(nombre) {
     return `<div style="display:block"><div style="display:flex;justify-content:space-between;gap:10px;padding:0;border:none" class="${anulado ? 'anul' : ''}">
         <span><b>${esc(p.id_pago)}</b> · ${fCorta(p.fecha)}<br><small style="color:var(--muted)">${esc(p.forma || '')}${p.referencia ? ' · ' + esc(p.referencia) : ''}${anulado ? ' · ANULADO' : ''}</small></span>
         <span>${money(p.monto)}</span></div>
+      ${sinRepHtml(p, anulado)}
       <div class="cps">${cs.map((c, i) => `<button class="btn-cp" data-ver="${esc(p.id_pago)}" data-i="${i}" title="${esc(c.nombre)}">Ver comprobante${cs.length > 1 ? ' ' + (i + 1) : ''}</button>`).join('')}
         ${anulado ? '' : `<button class="btn-cp" data-mas="${esc(p.id_pago)}">+ Comprobante</button>`}</div></div>`;
   }).join('');
 }
+// Toneladas pagadas sin reporte: dice si ya se ligó a su producción; si no, botón para ligarla
+function sinRepHtml(p, anulado) {
+  if (!(Number(p.tons_sin_prod) > 0) || anulado) return '';
+  const nombre = String(p.cliente).trim().toUpperCase();
+  const prods = DATOS.producciones.filter(x => String(x.cliente).trim().toUpperCase() === nombre);
+  if (p.aplicado_a && prods.some(x => x.id_prod === p.aplicado_a))
+    return `<div class="sinrep" style="color:var(--muted)">${fmt(p.tons_sin_prod)} t · ligadas a ${esc(p.aplicado_a)}</div>`;
+  if (LIGAR !== p.id_pago)
+    return `<div class="sinrep"><b style="color:var(--warn,#b45309)">${fmt(p.tons_sin_prod)} t sin reporte de producción</b>
+      <button class="btn-cp" data-ligar="${esc(p.id_pago)}">Ligar a producción</button></div>`;
+  const ops = [...new Map(prods.map(x => [x.id_prod, x])).values()]
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
+    .map(x => { const t = prods.filter(y => y.id_prod === x.id_prod).reduce((s, y) => s + (Number(y.tons_real) || 0), 0);
+                return `<option value="${esc(x.id_prod)}">${fCorta(String(x.fecha).slice(0, 10))} · ${esc(x.id_prod)} · ${fmt(t)} t</option>`; }).join('');
+  return `<div class="sinrep"><select id="ligar-sel">${ops || '<option value="">Este cliente no tiene producciones</option>'}</select>
+    <button class="btn-cp" data-ligar-ok="${esc(p.id_pago)}">Guardar</button><button class="btn-cp" data-ligar-no="1">Cancelar</button></div>`;
+}
+let LIGAR = null;          // pago que se está ligando a su producción
+async function ligar(idPago) {
+  const id_prod = $('#ligar-sel')?.value;
+  if (!id_prod) return aviso('Elige la producción', 'err');
+  const p = DATOS.pagos.find(x => x.id_pago === idPago);
+  if (!confirm(`¿Ligar ${p ? fmt(p.tons_sin_prod) + ' t de ' : ''}${idPago} a la producción ${id_prod}?\n\nDejan de contar como "sin reporte de producción" y el pago se aplica a esa producción.`)) return;
+  try {
+    await Sesion.api({ action:'pago_ligar', id:idPago, id_prod });
+    aviso(`✓ ${esc(idPago)} ligado a ${esc(id_prod)}`, 'ok', 5000);
+    LIGAR = null;
+    await cargarDatos(); pintarCuenta(); previsualizar();
+  } catch(e) { aviso('No se pudo ligar: ' + esc(e.message), 'err', 8000); }
+}
 let PAGO_COMP = null;      // pago al que se le está agregando comprobante
 document.addEventListener('click', e => {
   const v = e.target.closest('[data-ver]'), m = e.target.closest('[data-mas]');
+  const lg = e.target.closest('[data-ligar]'), lok = e.target.closest('[data-ligar-ok]'), lno = e.target.closest('[data-ligar-no]');
+  if (lg || lno) { LIGAR = lg ? lg.dataset.ligar : null; pintarPagosCli($('#cliente').value.trim().toUpperCase()); return; }
+  if (lok) { ligar(lok.dataset.ligarOk); return; }
   if (v) { const p = DATOS.pagos.find(x => x.id_pago === v.dataset.ver); if (p) Comprobantes.ver(apiPagos, 'pago_comprobante_ver', p.id_pago, p.comprobantes[Number(v.dataset.i)]); }
   if (m) { PAGO_COMP = m.dataset.mas; $('#comp-despues').value = ''; $('#comp-despues').click(); }
 });
@@ -237,7 +277,7 @@ function previsualizar() {
     const g = c.cargos.find(x => x.id_prod === a.id_prod);
     return `• ${esc(a.id_prod)} (${fCorta(g.fecha)}): ${money(a.monto)} → ${g.pendiente <= Cobranza.TOL ? '<b>queda pagada</b>' : `quedan ${money(g.pendiente)}`}`;
   });
-  if (nuevo.resto > 0.005) lineas.push(`• ${money(nuevo.resto)} quedan como saldo a favor`);
+  if (nuevo.resto > 0.005) lineas.push(`• ${money(nuevo.resto)} quedan como saldo a favor${p.tons_sin_prod > 0 ? ` (${fmt(p.tons_sin_prod)} t sin reporte de producción, hasta que se ligue)` : ''}`);
   el.className = 'res ' + (c.saldo <= Cobranza.TOL ? 'ok' : 'warn');
   el.innerHTML = `Con este pago, <b>${esc(c.cliente)}</b> ${c.saldo < -Cobranza.TOL ? `queda con <b>${money(-c.saldo)}</b> a favor`
     : c.saldo <= Cobranza.TOL ? 'queda <b>al corriente</b>' : `queda debiendo <b>${money(c.saldo)}</b>`}.<br>${lineas.join('<br>')}`;
@@ -251,7 +291,7 @@ function alCambiar(e) {
 function limpiar(preguntar) {
   if (preguntar && !confirm('¿Borrar lo capturado y empezar un pago nuevo?')) return;
   ID = nuevoId();
-  ['cliente','monto','referencia','notas','comp'].forEach(k => $('#'+k).value = '');
+  ['cliente','monto','referencia','notas','comp','tons'].forEach(k => $('#'+k).value = '');
   $('#fecha').value = hoy();
   alCambiar();
   window.scrollTo(0, 0);
@@ -263,8 +303,10 @@ async function enviar() {
   if (!p.monto || p.monto <= 0) err.push('Falta el monto');
   if (!p.fecha) err.push('Falta la fecha');
   else if (p.fecha > hoy()) err.push('La fecha es de un día que todavía no pasa');
+  if ($('#tons').value.trim() && !(p.tons_sin_prod > 0)) err.push('Las toneladas sin reporte no son un número');
   if (err.length) return aviso('Falta completar:<br>• ' + err.join('<br>• '), 'err', 6000);
-  if (!confirm(`¿Guardar este pago?\n\n${p.cliente}\n${money(p.monto)} · ${p.forma}${p.referencia ? ' · ' + p.referencia : ''}\n${fCorta(p.fecha)}`)) return;
+  if (!confirm(`¿Guardar este pago?\n\n${p.cliente}\n${money(p.monto)} · ${p.forma}${p.referencia ? ' · ' + p.referencia : ''}\n${fCorta(p.fecha)}`
+    + (p.tons_sin_prod > 0 ? `\n${fmt(p.tons_sin_prod)} t sin reporte de producción` : ''))) return;
 
   const b = $('#btn-send'); b.disabled = true; b.textContent = 'Guardando…';
   try {

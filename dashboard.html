@@ -197,6 +197,9 @@ select:focus,input:focus{border-color:var(--amb)}
 .repu tr.t td{font-weight:700;background:#ffff00}
 .repu .neg{color:#b91c1c}
 .repu .nota{font-size:9.5px;margin-top:10px;line-height:1.45}
+.repu tr.sec td{font-weight:700;background:#eee;text-align:left}
+.repu td.sc{white-space:normal;font-size:9px;text-align:left}
+.repu .aviso{border:1px solid #000;padding:5px 8px;margin:-6px 0 12px;font-size:11px;font-weight:700}
 /* Estilo caocentauro.com: Outfit en títulos y números grandes; puntitos en lugar de íconos */
 .ph h2,.mv,.sb-logo strong,.lbox h1{font-family:var(--f-tit);font-weight:600;letter-spacing:-.01em}
 .ph h2{font-size:17px}.mv{font-size:26px}
@@ -1587,12 +1590,24 @@ function datosUtilidadCliente(cliente, desde, hasta) {
               merma: sum(x => x.merma_cargada), mermaT: sum(x => x.merma_tons), ut: sum(x => x.utilidad_cliente) };
   t.gsTot = t.gs + t.merma;
   t.margen = t.ing > 0 ? t.ut / t.ing : null;
-  return { cliente, desde, hasta, filas, t, estimada: filas.some(x => x.nomina_estimada) };
+  // Toneladas pagadas sin reporte de producción (Pagos, tons_sin_prod) que todavía no se ligan a una producción del
+  // cliente: suman toneladas e ingresos, pero no tienen gastos, así que la utilidad no las incluye
+  const idsCli = new Set((D.producciones||[]).filter(p => cliKey(p.cliente) === k).map(p => p.id_prod));
+  const sinRep = (D.pagos||[]).filter(p => p.estado !== 'ANULADO' && cliKey(p.cliente) === k && N(p.tons_sin_prod) > 0
+      && !idsCli.has(p.aplicado_a) && enRangoRC(F10(p.fecha), desde, hasta))
+    .map(p => ({ id_pago: p.id_pago, fecha: p.fecha, tons: N(p.tons_sin_prod), monto: N(p.monto) }))
+    .sort((a, b) => F10(a.fecha).localeCompare(F10(b.fecha)) || String(a.id_pago).localeCompare(String(b.id_pago)));
+  t.tonsSR = sinRep.reduce((s, x) => s + x.tons, 0);
+  t.ingSR  = sinRep.reduce((s, x) => s + x.monto, 0);
+  t.tonsTot = t.tons + t.tonsSR;
+  t.ingTot  = t.ing + t.ingSR;
+  return { cliente, desde, hasta, filas, sinRep, t, pagosVistos: !!D.pagos, estimada: filas.some(x => x.nomina_estimada) };
 }
 
 function htmlUtilidad(d) {
-  const { cliente, desde, hasta, filas, t } = d;
+  const { cliente, desde, hasta, filas, sinRep, t } = d;
   const m = v => $(v), pct = v => v == null ? '—' : (v*100).toFixed(1) + '%';
+  const hay = sinRep.length > 0;
   const per = filas.length ? `del ${fCortaRC(filas[0].fecha)} al ${fCortaRC(filas[filas.length-1].fecha)}` : '';
   const nota = x => [
     x.solo_merma ? 'Sin venta: solo se le carga merma' : '',
@@ -1604,15 +1619,16 @@ function htmlUtilidad(d) {
     <div class="meta">${filas.length} producci${filas.length!==1?'ones':'ón'} ${per}${desde || hasta ? ` (filtro: ${desde ? 'desde ' + fCortaRC(desde) : ''}${desde && hasta ? ' ' : ''}${hasta ? 'hasta ' + fCortaRC(hasta) : ''})` : ''}<br>
       Generado el ${fCortaRC(isoLocal(new Date()))}</div>
     <div class="tot">
-      <div><span>Toneladas vendidas</span><b>${f2(t.tons)}</b></div>
-      <div><span>Ingresos</span><b>${m(t.ing)}</b></div>
+      <div><span>Toneladas vendidas${hay ? ` (${f0(t.tonsSR)} sin reporte)` : ''}</span><b>${f2(t.tonsTot)}</b></div>
+      <div><span>Ingresos</span><b>${m(t.ingTot)}</b></div>
       <div><span>Gastos de sus producciones</span><b>${m(t.gs)}</b></div>
       <div><span>Merma cargada${t.mermaT ? ` (${f2(t.mermaT)} t)` : ''}</span><b>${m(t.merma)}</b></div>
       <div><span>Gastos totales</span><b>${m(t.gsTot)}</b></div>
-      <div><span>Utilidad</span><b class="${t.ut < 0 ? 'neg' : ''}">${m(t.ut)}</b></div>
-      <div><span>Margen</span><b>${pct(t.margen)}</b></div>
-      <div><span>Precio promedio</span><b>${t.tons ? m(t.ing / t.tons) + '/t' : '—'}</b></div>
+      <div><span>Utilidad${hay ? ' (solo con reporte)' : ''}</span><b class="${t.ut < 0 ? 'neg' : ''}">${m(t.ut)}</b></div>
+      <div><span>Margen${hay ? ' (solo con reporte)' : ''}</span><b>${pct(t.margen)}</b></div>
+      <div><span>Precio promedio</span><b>${t.tonsTot ? m(t.ingTot / t.tonsTot) + '/t' : '—'}</b></div>
     </div>
+    ${hay ? `<div class="aviso">La utilidad no incluye las ${f0(t.tonsSR)} t pagadas sin producción registrada (${m(t.ingSR)}).</div>` : ''}
     <table><thead><tr><th>Fecha</th><th>Producción</th><th>Tons</th><th>$/ton</th><th>Ingreso</th><th>Gastos</th><th>Merma</th>
       <th>Utilidad</th><th>Margen</th><th>Nota</th></tr></thead><tbody>
     ${filas.map(x => { const ing = N(x.ingreso_total); return `<tr>
@@ -1621,20 +1637,27 @@ function htmlUtilidad(d) {
       <td>${m(x.gastos_propios)}</td><td>${x.merma_cargada ? m(x.merma_cargada) : '—'}</td>
       <td class="${x.utilidad_cliente < 0 ? 'neg' : ''}">${m(x.utilidad_cliente)}</td><td>${pct(ing > 0 ? x.utilidad_cliente / ing : null)}</td>
       <td class="nt">${esc(nota(x))}</td></tr>`; }).join('')}
-    <tr class="t"><td class="l" colspan="2">TOTAL</td><td>${f2(t.tons)}</td><td>${t.tons ? f2(t.ing / t.tons) : '—'}</td><td>${m(t.ing)}</td>
-      <td>${m(t.gs)}</td><td>${m(t.merma)}</td><td>${m(t.ut)}</td><td>${pct(t.margen)}</td><td></td></tr>
+    ${hay ? `<tr class="sec"><td colspan="10">Vendidas sin reporte de producción</td></tr>` + sinRep.map(x => `<tr>
+      <td class="l" style="white-space:nowrap">${fCortaRC(x.fecha)}</td><td class="l">${esc(x.id_pago)}</td>
+      <td>${f2(x.tons)}</td><td>${f2(x.monto / x.tons)}</td><td>${m(x.monto)}</td><td>—</td><td>—</td>
+      <td class="sc" colspan="2">Sin calcular (faltan gastos de insumos)</td>
+      <td class="nt">Pagadas, sin producción registrada. Cuando se capture, se liga en Pagos.</td></tr>`).join('') : ''}
+    <tr class="t"><td class="l" colspan="2">TOTAL</td><td>${f2(t.tonsTot)}</td><td>${t.tonsTot ? f2(t.ingTot / t.tonsTot) : '—'}</td><td>${m(t.ingTot)}</td>
+      <td>${m(t.gs)}</td><td>${m(t.merma)}</td><td>${m(t.ut)}</td><td>${pct(t.margen)}</td>
+      <td class="nt">${hay ? 'Utilidad y margen: solo lo que tiene reporte de producción' : ''}</td></tr>
     </tbody></table>
     <div class="nota">
       Gastos: insumos, material (agregados), otros gastos de la producción y nómina de la planta prorrateada en la semana.<br>
       Merma: toneladas que se hicieron y se desecharon (cliente "MERMA" en Producciones).<br>
-      ${d.estimada ? 'Nómina estimada: la semana en curso todavía no termina; puede cambiar.' : ''}
+      ${d.estimada ? 'Nómina estimada: la semana en curso todavía no termina; puede cambiar.<br>' : ''}
+      ${d.pagosVistos ? '' : 'No se pudieron ver los pagos (candado): no incluye toneladas pagadas sin reporte de producción.'}
     </div>
   </div>`;
 }
 
 async function pdfUtilidad(cliente, desde, hasta) {
   const d = datosUtilidadCliente(cliente, desde, hasta);
-  if (!d.filas.length) throw new Error('ese cliente no tiene producciones en esas fechas');
+  if (!d.filas.length && !d.sinRep.length) throw new Error('ese cliente no tiene producciones en esas fechas');
   return conHtmlFuera(htmlUtilidad(d), async wrap => {
     const blob = await html2pdf().set(OPC_PDF).from(wrap.firstElementChild).outputPdf('blob');
     return new File([blob], `Utilidad_INTERNO_${nomArchivo(cliente)}.pdf`, { type:'application/pdf' });
@@ -1653,7 +1676,9 @@ async function accionCliente(btn, fn) {
 function descargarReportesCliente(btn) {
   accionCliente(btn, async (c, d, h) => { await pagosParaReporte(); return pdfCliente(c, d, h); });
 }
-function descargarUtilidadCliente(btn) { accionCliente(btn, pdfUtilidad); }
+function descargarUtilidadCliente(btn) {
+  accionCliente(btn, async (c, d, h) => { await pagosParaReporte(); return pdfUtilidad(c, d, h); });
+}
 
 // ══════════════════════════════════════════
 //  RENDIMIENTOS
