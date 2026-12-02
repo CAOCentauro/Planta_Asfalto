@@ -281,7 +281,7 @@ select:focus,input:focus{border-color:var(--amb)}
       <input type="date" id="rc-desde" oninput="renderRepCliente()" title="Desde (vacío = desde la primera producción)">
       <input type="date" id="rc-hasta" oninput="renderRepCliente()" title="Hasta (vacío = hasta la última)">
       <button class="ftb" onclick="descargarReportesCliente(this)">Todos sus reportes (PDF)</button>
-      <button class="ftb" onclick="descargarUtilidadCliente(this)">Utilidad del cliente (interno)</button>
+      <button class="ftb" onclick="descargarUtilidadCliente(this)">Resumen del cliente</button>
     </div>
   </div>
   <div id="rc-info" style="padding:10px 16px;font-size:12px;color:var(--muted)"></div>
@@ -1549,7 +1549,7 @@ function renderRepCliente() {
   const fechas = ids.map(id => F10((D.producciones||[]).find(p => p.id_prod === id).fecha));
   el.innerHTML = ids.length
     ? `${ids.length} reporte${ids.length!==1?'s':''} de producción, del ${fCortaRC(fechas[0])} al ${fCortaRC(fechas[fechas.length-1])} · cada uno en su hoja.
-       La utilidad es un archivo aparte, solo para uso interno.`
+       El resumen del cliente es un archivo aparte, solo para uso interno.`
     : 'Ese cliente no tiene producciones en esas fechas.';
 }
 
