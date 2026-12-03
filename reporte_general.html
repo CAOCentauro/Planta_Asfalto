@@ -96,7 +96,7 @@ tfoot td{font-weight:700;border-bottom:none}
   <div><h1>Reporte general</h1><small id="h-op">—</small></div>
   <div class="fila-b">
     <button class="btn sm" id="b-recargar" onclick="recargar()">Actualizar</button>
-    <button class="btn sm p" id="b-excel" onclick="bajarExcel()">Bajar Excel</button>
+    <button class="btn sm p" id="b-excel" onclick="bajarExcel()">Descargar Excel</button>
   </div>
 </div></header>
 
@@ -195,13 +195,13 @@ tfoot td{font-weight:700;border-bottom:none}
   <section class="vista" id="v-subir">
     <div class="card">
       <h2>Subir lo de antes con un Excel<span class="u">Se sube la plantilla. Si subes el Excel del reporte general, te lo regresa en la plantilla para revisarlo</span></h2>
-      <div class="fila-b f"><button class="btn sm" onclick="bajarPlantilla()">Bajar plantilla</button></div>
+      <div class="fila-b f"><button class="btn sm" onclick="bajarPlantilla()">Descargar plantilla</button></div>
       <div class="f"><label>Archivo de Excel (.xlsx)</label><input type="file" id="s-arch" accept=".xlsx"></div>
       <div id="s-hojas"></div>
       <div id="s-avisos"></div>
       <div id="s-rev" style="display:none">
         <div id="s-rev-res" class="res warn"></div>
-        <div class="fila-b" style="margin-top:10px"><button class="btn p" id="s-rev-b" onclick="bajarRevision()">Bajar para revisar</button></div>
+        <div class="fila-b" style="margin-top:10px"><button class="btn p" id="s-rev-b" onclick="bajarRevision()">Descargar para revisar</button></div>
       </div>
     </div>
     <div class="card" id="s-prev-card" style="display:none">
@@ -485,7 +485,7 @@ $('#s-arch').addEventListener('change', async e => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await f.arrayBuffer());
     prepararSubida(f.name, wb.worksheets.map(ws => ({ nombre:ws.name, filas:matriz(ws) })));
-    aviso(SUB.plantilla ? 'Listo: revisa abajo antes de subir' : 'Listo: baja la plantilla para revisar', 'ok', 3000);
+    aviso(SUB.plantilla ? 'Listo: revisa abajo antes de subir' : 'Listo: descarga la plantilla para revisar', 'ok', 3000);
   } catch(err) { aviso('No se pudo leer el Excel: ' + esc(err.message), 'err', 10000); }
 });
 // Celdas de ExcelJS → valores (las de una combinación, salvo la primera, en null)
@@ -533,7 +533,7 @@ function armarRevision() {
   const r = SUB.rev, noCuadra = r.clientes.filter(c => c.excel && Math.abs(c.movs.reduce((s, m) => s + (m.tipo === 'CARGO' ? m.cuenta : -m.cuenta), 0) - c.excel.valor) > 1).length;
   $('#s-rev').style.display = '';
   $('#s-rev-b').disabled = !r.renglones;
-  $('#s-rev-res').innerHTML = r.renglones ? `Este es el Excel del reporte general: no se sube directo. Bájalo convertido a la plantilla, revisa lo marcado en amarillo y sube ese archivo.<br>
+  $('#s-rev-res').innerHTML = r.renglones ? `Este es el Excel del reporte general: no se sube directo. Descárgalo convertido a la plantilla, revisa lo marcado en amarillo y sube ese archivo.<br>
     <b>${r.renglones}</b> renglones de <b>${r.clientes.length}</b> cliente${r.clientes.length === 1 ? '' : 's'} · <b>${r.porRevisar}</b> por revisar · <b>${r.sinFecha}</b> sin fecha${noCuadra ? ` · <b>${noCuadra}</b> no cuadran` : ''}`
     : 'No se encontraron renglones en las hojas elegidas.';
 }
