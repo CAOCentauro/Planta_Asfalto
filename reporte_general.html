@@ -132,8 +132,16 @@ tfoot td{font-weight:700;border-bottom:none}
         <label><input type="radio" name="tipo" value="PAGO" checked><span>Pago (A CUENTA)</span></label>
         <label><input type="radio" name="tipo" value="CARGO"><span>Cargo (TOTAL)</span></label>
       </div>
-      <div class="f"><label>Cliente</label><select id="c-cli"></select>
+      <div class="f" id="c-area-w"><label>¿De qué es el pago?</label>
+        <div class="tipo">
+          <label><input type="radio" name="area" value="planta"><span>Planta</span></label>
+          <label><input type="radio" name="area" value="viajes"><span>Viajes</span></label>
+          <label><input type="radio" name="area" value="" checked><span>Otro</span></label>
+        </div>
+        <div class="hint" id="c-area-h"></div></div>
+      <div class="f" id="c-cli-w"><label>Cliente</label><select id="c-cli"></select>
         <div class="hint">Si no está, dalo de alta en Clientes.</div></div>
+      <div class="f" id="c-ext-w" style="display:none"><label id="c-ext-l">Cliente</label><select id="c-ext"></select></div>
       <div class="g2 f">
         <div><label>Fecha</label><input type="date" id="c-fecha"></div>
         <div><label>Monto ($)</label><input id="c-monto" inputmode="decimal" placeholder="Ej. 200000"></div>
@@ -144,10 +152,17 @@ tfoot td{font-weight:700;border-bottom:none}
         <div id="c-pct-w" style="display:none"><label>% de IVA</label><input id="c-pct" inputmode="decimal" placeholder="Ej. 10.5"></div>
       </div>
       <div id="c-cuenta" class="hint" style="margin:-4px 0 10px"></div>
-      <div class="f"><label id="c-con-l">Concepto</label><input id="c-con" placeholder="Ej. Pago con factura"></div>
+      <div class="f" id="c-con-w"><label id="c-con-l">Concepto</label><input id="c-con" placeholder="Ej. Pago con factura"></div>
       <div class="g2 f">
         <div><label>Referencia</label><input id="c-ref" placeholder="Factura, CONC 7… (opcional)"></div>
         <div id="c-forma-w"><label>Forma de pago</label><select id="c-forma"></select></div>
+      </div>
+      <div id="c-extra" style="display:none">
+        <div class="f"><label id="c-apl-l">¿A qué producción se aplica?</label><select id="c-apl"></select>
+          <div class="hint">Si no se sabe, déjalo en automático: se paga primero lo más antiguo.</div></div>
+        <div class="f" id="c-tons-w"><label>Toneladas pagadas sin reporte de producción (opcional)</label><input id="c-tons" inputmode="decimal" placeholder="Ej. 400">
+          <div class="hint">Solo si pagaron toneladas que todavía no tienen su reporte de producción. Se liga después en Pagos de clientes.</div></div>
+        <div class="f"><label>Comprobante (foto o PDF, opcional)</label><input type="file" id="c-comp" multiple></div>
       </div>
       <div class="f"><label>Notas</label><textarea id="c-notas" placeholder="opcional"></textarea></div>
       <div id="c-prev" class="res warn" style="display:none"></div>
@@ -222,6 +237,7 @@ tfoot td{font-weight:700;border-bottom:none}
 
 <script src="sesion.js"></script>
 <script src="rgeneral.js"></script>
+<script src="comprobantes.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -270,7 +286,7 @@ async function recargar() {
 }
 function pintarTodo() {
   R = RG.calcular(D, $('#corte').value || hoy());
-  pintarResumen(); pintarSelectClientes(); pintarClientes(); pintarPrevMov();
+  pintarResumen(); pintarSelectClientes(); pintarArea(); pintarClientes(); pintarPrevMov();
 }
 const cliDe = id => D.clientes.find(c => c.id === id);
 const activos = () => D.clientes.filter(c => c.estado !== 'BAJA').sort((a, b) => a.nombre.localeCompare(b.nombre));
@@ -334,7 +350,7 @@ document.addEventListener('click', async e => {
   const an = e.target.closest('[data-anular]'), cap = e.target.closest('[data-capturar]'), ed = e.target.closest('[data-editar]');
   const lo = e.target.closest('[data-deshacer]');
   if (an) return anular(an.dataset.anular);
-  if (cap) { limpiarMov(); $('#c-cli').value = cap.dataset.capturar; pintarPrevMov(); return vista('capturar'); }
+  if (cap) { limpiarMov(); $('input[name=area][value=""]').checked = true; pintarArea(); $('#c-cli').value = cap.dataset.capturar; pintarPrevMov(); return vista('capturar'); }
   if (ed) { editarCliente(ed.dataset.editar); return vista('clientes'); }
   if (lo) return deshacer(lo.dataset.deshacer);
 });
@@ -349,6 +365,56 @@ $('#corte').addEventListener('change', () => pintarTodo());
 
 // ── Capturar ──
 const tipoMov = () => document.querySelector('input[name=tipo]:checked').value;
+// Pago de la planta o de viajes: se guarda como en sus pantallas (Pagos de clientes / Viajes › Cobranza)
+const areaMov = () => tipoMov() === 'PAGO' ? document.querySelector('input[name=area]:checked').value : '';
+const apiLargo = b => Sesion.api(b, 120000);
+function nombresArea(area) {
+  const m = new Map(), sis = D.sistema || {};
+  const add = n => { n = String(n || '').trim(); if (n && !m.has(RG.clave(n))) m.set(RG.clave(n), n); };
+  if (area === 'planta') (sis.producciones || []).forEach(p => add(p.cliente));
+  else (sis.conciliaciones || []).concat(sis.obras || []).forEach(o => add(o.cliente));
+  D.movs.filter(x => x.area === area && x.estado !== 'ANULADO').forEach(x => add(x.cliente_txt));
+  return [...m.values()].sort((a, b) => a.localeCompare(b));
+}
+// Cliente del reporte al que va un pago de la planta o de viajes (por su liga); null = sale en "sin ligar"
+function cliRGDe(area, nombre, aplicado) {
+  const k = RG.clave(nombre); if (!k) return null;
+  if (area === 'planta') return activos().find(c => RG.clave(c.nombre_planta) === k) || null;
+  const sis = D.sistema || {}, obra = aplicado ? aplicado.split('|').slice(1).join('|') : '';
+  const obras = obra ? [RG.clave(obra)] : (sis.conciliaciones || []).concat(sis.obras || []).filter(o => RG.clave(o.cliente) === k).map(o => RG.clave(o.obra));
+  return activos().find(c => (c.obras || []).some(o => obras.includes(RG.clave(o)))) || null;
+}
+function pintarArea() {
+  const area = areaMov(), pago = tipoMov() === 'PAGO', ext = !!area;
+  $('#c-area-w').style.display = pago ? '' : 'none';
+  $('#c-cli-w').style.display = ext ? 'none' : '';
+  $('#c-ext-w').style.display = $('#c-extra').style.display = ext ? '' : 'none';
+  $('#c-con-w').style.display = ext ? 'none' : '';
+  $('#c-tons-w').style.display = area === 'planta' ? '' : 'none';
+  $('#c-area-h').textContent = area === 'planta' ? 'Se guarda igual que en Pagos de clientes de la planta y sale ahí.'
+    : area === 'viajes' ? 'Se guarda igual que en Viajes › Cobranza y sale ahí.' : 'Para sindicatos, COCOIN y demás: va al cliente del reporte que elijas.';
+  if (!ext) return;
+  $('#c-ext-l').textContent = area === 'planta' ? 'Cliente (como sale en las producciones)' : 'Cliente (como sale en las conciliaciones)';
+  const v = $('#c-ext').value, ns = nombresArea(area);
+  $('#c-ext').innerHTML = '<option value="">Elige el cliente</option>' + ns.map(n => `<option>${esc(n)}</option>`).join('');
+  if (ns.includes(v)) $('#c-ext').value = v;
+  pintarAplicado();
+}
+function pintarAplicado() {
+  const area = areaMov(), k = RG.clave($('#c-ext').value), sis = D.sistema || {}, v = $('#c-apl').value;
+  $('#c-apl-l').textContent = area === 'planta' ? '¿A qué producción se aplica?' : '¿A qué conciliación se aplica?';
+  const ops = !k ? [] : area === 'planta'
+    ? (sis.producciones || []).filter(p => RG.clave(p.cliente) === k).sort((a, b) => b.fecha.localeCompare(a.fecha))
+        .map(p => [p.id_prod, `${p.id_prod} · ${fCorta(p.fecha)} · ${fmt(p.tons)} t · ${money(p.importe)}`])
+    : (sis.conciliaciones || []).filter(c => RG.clave(c.cliente) === k).sort((a, b) => b.n - a.n || a.obra.localeCompare(b.obra))
+        .map(c => [`${c.n}|${c.obra}`, `Conciliación ${c.n} · ${c.obra} · ${money(c.importe)}`]);
+  $('#c-apl').innerHTML = '<option value="">Automático (lo más antiguo primero)</option>' + ops.map(([val, t]) => `<option value="${esc(val)}">${esc(t)}</option>`).join('');
+  if (ops.some(o => o[0] === v)) $('#c-apl').value = v;
+}
+$('#v-capturar').addEventListener('change', e => {
+  if (e.target.name === 'area' || e.target.name === 'tipo') pintarArea();
+  else if (e.target.id === 'c-ext') pintarAplicado();
+});
 function pintarSelectClientes() {
   const v = $('#c-cli').value;
   $('#c-cli').innerHTML = '<option value="">Elige el cliente</option>' + RG.ORDEN.map(k => {
@@ -363,7 +429,11 @@ function pctIva() {
   return v === 'otro' ? num($('#c-pct').value) : Number(v);
 }
 function recolectarMov() {
-  const pct = pctIva();
+  const pct = pctIva(), area = areaMov();
+  if (area) return { id:MOV_ID, area, cliente:$('#c-ext').value, tipo:'PAGO', fecha:$('#c-fecha').value, monto:num($('#c-monto').value),
+    iva:pct > 0, iva_pct:pct > 0 ? pct : 0, referencia:$('#c-ref').value.trim(), forma:$('#c-forma').value, aplicado_a:$('#c-apl').value,
+    tons_sin_prod:area === 'planta' ? num($('#c-tons').value) || 0 : 0, notas:$('#c-notas').value.trim(),
+    obra:area === 'viajes' && $('#c-apl').value ? $('#c-apl').value.split('|').slice(1).join('|') : '' };
   return { id:MOV_ID, cliente_id:$('#c-cli').value, tipo:tipoMov(), fecha:$('#c-fecha').value, monto:num($('#c-monto').value),
            iva:pct > 0, iva_pct:pct > 0 ? pct : 0, concepto:$('#c-con').value.trim(), referencia:$('#c-ref').value.trim(),
            forma:tipoMov() === 'PAGO' ? $('#c-forma').value : '', notas:$('#c-notas').value.trim() };
@@ -377,6 +447,12 @@ function pintarPrevMov() {
   const m = recolectarMov();
   $('#c-cuenta').innerHTML = m.monto > 0 ? (m.iva ? `Cuenta para el saldo: <b>${money(RG.cuenta(m.monto, true, m.iva_pct))}</b> (sin el IVA)` : `Cuenta para el saldo: <b>${money(m.monto)}</b>`) : '';
   const el = $('#c-prev');
+  if (m.area && m.cliente) {
+    const rc = cliRGDe(m.area, m.cliente, m.aplicado_a);
+    if (!rc) { el.style.display = ''; el.className = 'res warn'; el.innerHTML = `<b>${esc(m.cliente)}</b> no está ligado a ningún cliente del reporte: el pago sale en ${m.area === 'planta' ? 'Pagos de clientes' : 'Viajes › Cobranza'} y aquí en Clientes › sin ligar.`; return; }
+    if (rc.inicio && m.fecha && m.fecha < rc.inicio) { el.style.display = ''; el.className = 'res warn'; el.innerHTML = `En el reporte va a <b>${esc(rc.nombre)}</b>, pero es de antes de su fecha "desde" (${fCorta(rc.inicio)}): no cuenta aquí.`; return; }
+    m.cliente_id = rc.id;
+  }
   const c = R && R.clientes.find(x => x.id === m.cliente_id);
   if (!c) { el.style.display = 'none'; return; }
   const cu = m.monto > 0 ? RG.cuenta(m.monto, m.iva, m.iva_pct) : 0;
@@ -390,12 +466,41 @@ $('#v-capturar').addEventListener('input', pintarPrevMov);
 $('#v-capturar').addEventListener('change', pintarPrevMov);
 function limpiarMov() {
   MOV_ID = nuevoId();
-  ['c-monto','c-con','c-ref','c-notas','c-pct'].forEach(k => $('#' + k).value = '');
-  $('#c-iva').value = '0'; $('#c-fecha').value = hoy(); $('#c-forma').value = '';
+  ['c-monto','c-con','c-ref','c-notas','c-pct','c-tons','c-comp'].forEach(k => $('#' + k).value = '');
+  $('#c-iva').value = '0'; $('#c-fecha').value = hoy(); $('#c-forma').value = ''; $('#c-apl').value = '';
   pintarPrevMov();
+}
+async function guardarPagoArea(m) {
+  const err = [], files = [...$('#c-comp').files], donde = m.area === 'planta' ? 'la planta' : 'viajes';
+  if (!m.cliente) err.push('Elige el cliente');
+  if (!(m.monto > 0)) err.push('Falta el monto');
+  if (!m.fecha) err.push('Falta la fecha'); else if (m.fecha > hoy()) err.push('La fecha es de un día que todavía no pasa');
+  if ($('#c-iva').value === 'otro' && !(m.iva_pct > 0)) err.push('Escribe el % de IVA');
+  if (!m.forma) err.push('Elige la forma de pago');
+  if (m.area === 'planta' && $('#c-tons').value.trim() && !(m.tons_sin_prod > 0)) err.push('Las toneladas sin reporte no son un número');
+  if (err.length) return aviso('Falta completar:<br>• ' + err.join('<br>• '), 'err', 6000);
+  const cu = RG.cuenta(m.monto, m.iva, m.iva_pct), apl = $('#c-apl').selectedOptions[0];
+  if (!confirm(`¿Guardar este pago de ${donde}?\n\n${m.cliente}\n${money(m.monto)}${m.iva ? ` con IVA (${fmt(m.iva_pct)}%) → cuenta ${money(cu)}` : ''} · ${m.forma}${m.referencia ? ' · ' + m.referencia : ''}\n${fCorta(m.fecha)}`
+    + `\nSe aplica a: ${m.aplicado_a ? apl.textContent : 'automático'}${m.tons_sin_prod > 0 ? `\n${fmt(m.tons_sin_prod)} t sin reporte de producción` : ''}${files.length ? `\n${files.length} comprobante${files.length > 1 ? 's' : ''}` : ''}`)) return;
+  const b = $('#c-guardar'); b.disabled = true; b.textContent = 'Guardando…';
+  try {
+    const { area, ...pago } = m;
+    const j = await api({ action:'rg_pago_area', area, pago });
+    let msg = `Pago de ${donde} guardado como <b>${esc(j.id_pago)}</b>.`;
+    if (files.length) {
+      const s = await Comprobantes.subir(apiLargo, 'rg_comprobante', j.id_pago, files, (i, n) => b.textContent = `Subiendo comprobante ${i} de ${n}…`);
+      msg += s.errores.length ? ` No se pudo subir: ${esc(s.errores.join('; '))}. Agrégalo en ${m.area === 'planta' ? 'Pagos de clientes' : 'Viajes › Cobranza'}.`
+        : ` ${s.subidos === 1 ? 'Comprobante guardado' : s.subidos + ' comprobantes guardados'}.`;
+    }
+    aviso(msg, 'ok', 7000);
+    await cargar();
+    const cli = m.cliente; limpiarMov(); pintarArea(); $('#c-ext').value = cli; pintarAplicado(); pintarPrevMov();
+  } catch(e) { aviso('No se pudo guardar: ' + esc(e.message) + '<br>No se borró nada; vuelve a intentar.', 'err', 8000); }
+  finally { b.disabled = false; b.textContent = 'Guardar'; }
 }
 async function guardarMov() {
   const m = recolectarMov(), err = [];
+  if (m.area) return guardarPagoArea(m);
   if (!m.cliente_id) err.push('Elige el cliente');
   if (!(m.monto > 0)) err.push('Falta el monto');
   if (!m.fecha) err.push('Falta la fecha'); else if (m.fecha > hoy()) err.push('La fecha es de un día que todavía no pasa');
@@ -689,7 +794,8 @@ Sesion.requerir('reporte_general').then(async s => {
   $('#corte').value = hoy();
   document.querySelectorAll('input[name=tipo]').forEach(i => i.addEventListener('change', pintarPrevMov));
   try { await cargar(); } catch(e) { aviso('No se pudieron cargar los datos: ' + esc(e.message), 'err', 10000); }
-  limpiarMov(); editarCliente(null);
+  $('#c-comp').accept = Comprobantes.ACEPTA;
+  limpiarMov(); pintarArea(); editarCliente(null);
 }).catch(e => aviso('No se pudo revisar la sesión: ' + esc(e.message), 'err', 10000));
 </script>
 </body>
