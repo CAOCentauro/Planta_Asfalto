@@ -127,7 +127,8 @@ tfoot td{font-weight:700;border-bottom:none}
   <!-- CAPTURAR -->
   <section class="vista" id="v-capturar">
     <div class="card">
-      <h2>Capturar</h2>
+      <h2 id="c-tit">Capturar</h2>
+      <div id="c-edit" class="res warn" style="display:none;margin-bottom:10px"></div>
       <div class="f tipo">
         <label><input type="radio" name="tipo" value="PAGO" checked><span>Pago (A CUENTA)</span></label>
         <label><input type="radio" name="tipo" value="CARGO"><span>Cargo (TOTAL)</span></label>
@@ -167,7 +168,7 @@ tfoot td{font-weight:700;border-bottom:none}
       <div class="f"><label>Notas</label><textarea id="c-notas" placeholder="opcional"></textarea></div>
       <div id="c-prev" class="res warn" style="display:none"></div>
       <div class="fila-b" style="margin-top:12px"><button class="btn p" id="c-guardar" onclick="guardarMov()">Guardar</button>
-        <button class="btn" onclick="limpiarMov()">Limpiar</button></div>
+        <button class="btn" id="c-limpiar" onclick="limpiarMov()">Limpiar</button></div>
     </div>
   </section>
 
@@ -265,6 +266,7 @@ const api = (body, ms) => Sesion.api(body, ms);
 let D = { clientes:[], movs:[], sistema:{ producciones:[], conciliaciones:[], obras:[] }, formas:[] };
 let R = null;              // cuentas calculadas a la fecha de corte
 let MOV_ID = nuevoId();
+let EDIT_MOV = null;            // pago o cargo que se está editando (null = capturando uno nuevo)
 
 // ── Pestañas ──
 function vista(v) {
@@ -335,7 +337,7 @@ function htmlDetalle(c) {
       <td>${esc(l.referencia || '')}</td>
       <td class="n">${l.tipo === 'PAGO' ? money(l.cuenta) : ''}</td>
       <td class="n">${l.tipo === 'CARGO' ? money(l.cuenta) : ''}</td>
-      <td>${l.auto ? '' : `<button class="btn sm" data-anular="${esc(l.id)}" title="Anular">Anular</button>`}</td></tr>`).join('')}
+      <td>${l.auto ? '' : `<button class="btn sm" data-edmov="${esc(l.id)}">Editar</button> <button class="btn sm" data-anular="${esc(l.id)}" title="Anular">Anular</button>`}</td></tr>`).join('')}
     </tbody><tfoot><tr><td colspan="3">Totales · saldo ${money(c.saldo)}</td><td class="n">${money(c.pagos)}</td><td class="n">${money(c.cargos)}</td><td></td></tr></tfoot></table></div>
     <div class="fila-b" style="margin-top:8px"><button class="btn sm" data-capturar="${esc(c.id)}">Capturar para este cliente</button>
       <button class="btn sm" data-editar="${esc(c.id)}">Editar cliente</button></div>`;
@@ -348,7 +350,8 @@ document.addEventListener('toggle', e => {
 }, true);
 document.addEventListener('click', async e => {
   const an = e.target.closest('[data-anular]'), cap = e.target.closest('[data-capturar]'), ed = e.target.closest('[data-editar]');
-  const lo = e.target.closest('[data-deshacer]');
+  const lo = e.target.closest('[data-deshacer]'), em = e.target.closest('[data-edmov]');
+  if (em) return editarMov(em.dataset.edmov);
   if (an) return anular(an.dataset.anular);
   if (cap) { limpiarMov(); $('input[name=area][value=""]').checked = true; pintarArea(); $('#c-cli').value = cap.dataset.capturar; pintarPrevMov(); return vista('capturar'); }
   if (ed) { editarCliente(ed.dataset.editar); return vista('clientes'); }
@@ -447,6 +450,12 @@ function pintarPrevMov() {
   const m = recolectarMov();
   $('#c-cuenta').innerHTML = m.monto > 0 ? (m.iva ? `Cuenta para el saldo: <b>${money(RG.cuenta(m.monto, true, m.iva_pct))}</b> (sin el IVA)` : `Cuenta para el saldo: <b>${money(m.monto)}</b>`) : '';
   const el = $('#c-prev');
+  if (EDIT_MOV) {
+    const cu = m.monto > 0 ? RG.cuenta(m.monto, m.iva, m.iva_pct) : 0;
+    el.style.display = ''; el.className = 'res warn';
+    el.innerHTML = `Antes contaba <b>${money(EDIT_MOV.cuenta)}</b>; con el cambio cuenta <b>${money(cu)}</b>.`;
+    return;
+  }
   if (m.area && m.cliente) {
     const rc = cliRGDe(m.area, m.cliente, m.aplicado_a);
     if (!rc) { el.style.display = ''; el.className = 'res warn'; el.innerHTML = `<b>${esc(m.cliente)}</b> no está ligado a ningún cliente del reporte: el pago sale en ${m.area === 'planta' ? 'Pagos de clientes' : 'Viajes › Cobranza'} y aquí en Clientes › sin ligar.`; return; }
@@ -465,6 +474,7 @@ function pintarPrevMov() {
 $('#v-capturar').addEventListener('input', pintarPrevMov);
 $('#v-capturar').addEventListener('change', pintarPrevMov);
 function limpiarMov() {
+  if (EDIT_MOV) { EDIT_MOV = null; modoEdicion(false); }
   MOV_ID = nuevoId();
   ['c-monto','c-con','c-ref','c-notas','c-pct','c-tons','c-comp'].forEach(k => $('#' + k).value = '');
   $('#c-iva').value = '0'; $('#c-fecha').value = hoy(); $('#c-forma').value = ''; $('#c-apl').value = '';
@@ -498,7 +508,91 @@ async function guardarPagoArea(m) {
   } catch(e) { aviso('No se pudo guardar: ' + esc(e.message) + '<br>No se borró nada; vuelve a intentar.', 'err', 8000); }
   finally { b.disabled = false; b.textContent = 'Guardar'; }
 }
+// ── Editar un pago o cargo ya guardado (con motivo; cada cambio queda anotado en RG_Cambios) ──
+const CAMPO = { cliente_id:'Cliente', cliente_txt:'Cliente', fecha:'Fecha', concepto:'Concepto', referencia:'Referencia', monto:'Monto',
+                iva:'Incluye IVA', iva_pct:'% de IVA', forma:'Forma de pago', aplicado_a:'Se aplica a', tons_sin_prod:'Toneladas sin reporte', notas:'Notas' };
+const ponerOp = (sel, v) => {
+  if (v && ![...sel.options].some(o => o.value === v)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(v)}">${esc(v)}</option>`);
+  sel.value = v || '';
+};
+function modoEdicion(on) {
+  document.querySelectorAll('input[name=tipo], input[name=area]').forEach(i => i.disabled = on);
+  $('#c-tit').textContent = on ? `Editar ${EDIT_MOV.tipo === 'PAGO' ? 'pago' : 'cargo'}` : 'Capturar';
+  $('#c-edit').style.display = on ? '' : 'none';
+  $('#c-edit').innerHTML = on ? `Editando <b>${esc(EDIT_MOV.id)}</b>${EDIT_MOV.capturo ? ` (lo capturó ${esc(EDIT_MOV.capturo)})` : ''}. `
+    + 'Para cambiar si es pago o cargo, o de qué es, anúlalo y captúralo de nuevo.' : '';
+  $('#c-guardar').textContent = on ? 'Guardar cambios' : 'Guardar';
+  $('#c-limpiar').textContent = on ? 'Cancelar' : 'Limpiar';
+}
+function editarMov(id) {
+  const m = D.movs.find(x => x.id === id); if (!m) return;
+  limpiarMov();
+  EDIT_MOV = m;
+  document.querySelector(`input[name=tipo][value=${m.tipo}]`).checked = true;
+  document.querySelector(`input[name=area][value="${m.area || ''}"]`).checked = true;
+  pintarArea();
+  if (m.area) { ponerOp($('#c-ext'), m.cliente_txt); pintarAplicado(); ponerOp($('#c-apl'), m.aplicado_a || ''); $('#c-tons').value = m.tons_sin_prod || ''; }
+  else { $('#c-cli').value = m.cliente_id; $('#c-con').value = m.concepto || ''; }
+  const pct = Number(m.iva_pct) || 0, conIva = m.iva === true || m.iva === 'SI';
+  $('#c-fecha').value = String(m.fecha).slice(0, 10); $('#c-monto').value = m.monto;
+  $('#c-iva').value = !conIva ? '0' : [16, 8].includes(pct) ? String(pct) : 'otro';
+  $('#c-pct').value = conIva && ![16, 8].includes(pct) ? pct : '';
+  $('#c-ref').value = m.referencia || ''; ponerOp($('#c-forma'), m.forma || ''); $('#c-notas').value = m.notas || '';
+  modoEdicion(true);
+  vista('capturar');
+  pintarPrevMov();
+}
+const verCampo = (k, v) => v === '' || v == null ? '—' : k === 'cliente_id' ? (cliDe(v) || {}).nombre || v : k === 'monto' ? money(v)
+  : k === 'fecha' ? fCorta(v) : k === 'iva_pct' ? fmt(v) + '%' : String(v);
+async function guardarEdicion() {
+  // Lo de antes en la misma forma que lo nuevo (IVA SI/NO, fecha yyyy-mm-dd, toneladas vacías si no hay)
+  const e = EDIT_MOV, conIva = e.iva === true || e.iva === 'SI';
+  const o = { ...e, fecha:String(e.fecha).slice(0, 10), iva:conIva ? 'SI' : 'NO', iva_pct:conIva ? Number(e.iva_pct) || 16 : 0, tons_sin_prod:Number(e.tons_sin_prod) || '' };
+  const m = recolectarMov(), files = o.area ? [...$('#c-comp').files] : [], err = [];
+  if (o.area ? !m.cliente : !m.cliente_id) err.push('Elige el cliente');
+  if (!(m.monto > 0)) err.push('Falta el monto');
+  if (!m.fecha) err.push('Falta la fecha'); else if (m.fecha > hoy()) err.push('La fecha es de un día que todavía no pasa');
+  if ($('#c-iva').value === 'otro' && !(m.iva_pct > 0)) err.push('Escribe el % de IVA');
+  if (o.tipo === 'CARGO' && !m.concepto) err.push('Escribe el concepto del cargo');
+  if (o.area && !m.forma && o.forma) err.push('Elige la forma de pago');
+  if (o.area === 'planta' && $('#c-tons').value.trim() && !(m.tons_sin_prod > 0)) err.push('Las toneladas sin reporte no son un número');
+  if (err.length) return aviso('Falta completar:<br>• ' + err.join('<br>• '), 'err', 6000);
+  const iva = { iva:m.iva ? 'SI' : 'NO', iva_pct:m.iva ? m.iva_pct : 0 };
+  const nuevo = o.area
+    ? { cliente_txt:m.cliente, fecha:m.fecha, monto:m.monto, ...iva, forma:m.forma, referencia:m.referencia, aplicado_a:m.aplicado_a, notas:m.notas,
+        ...(o.area === 'planta' ? { tons_sin_prod:m.tons_sin_prod || '' } : {}) }
+    : { cliente_id:m.cliente_id, fecha:m.fecha, concepto:m.concepto || (o.tipo === 'PAGO' ? 'Pago' : ''), referencia:m.referencia, monto:m.monto, ...iva,
+        ...(o.tipo === 'PAGO' ? { forma:m.forma } : {}), notas:m.notas };
+  const cambios = {};
+  Object.keys(nuevo).forEach(k => {
+    const a = o[k] == null ? '' : o[k], b = nuevo[k];
+    if (typeof b === 'number' ? Math.abs((Number(a) || 0) - b) >= 0.005 : String(a) !== String(b)) cambios[k] = b;
+  });
+  if (!Object.keys(cambios).length && !files.length) return aviso('No hay cambios que guardar', 'err');
+  const b = $('#c-guardar'); b.disabled = true;
+  try {
+    let msg = '';
+    if (Object.keys(cambios).length) {
+      const lista = Object.keys(cambios).map(k => `• ${CAMPO[k] || k}: ${verCampo(k, o[k])} → ${verCampo(k, cambios[k])}`).join('\n');
+      const motivo = prompt(`Cambios en ${o.id}:\n${lista}\n\n¿Por qué se cambia?`);
+      if (!motivo || !motivo.trim()) return;
+      b.textContent = 'Guardando…';
+      await api({ action:'rg_editar', id:o.id, cambios, motivo });
+      msg = `<b>${esc(o.id)}</b> corregido.`;
+    }
+    if (files.length) {
+      const s = await Comprobantes.subir(apiLargo, 'rg_comprobante', o.id, files, (i, n) => b.textContent = `Subiendo comprobante ${i} de ${n}…`);
+      msg += s.errores.length ? ` No se pudo subir: ${esc(s.errores.join('; '))}.` : ` ${s.subidos === 1 ? 'Comprobante agregado' : s.subidos + ' comprobantes agregados'}.`;
+    }
+    aviso(msg, 'ok', 6000);
+    await cargar();
+    limpiarMov();
+    vista('clientes');
+  } catch(e) { aviso('No se pudo guardar: ' + esc(e.message) + '<br>No se cambió nada; vuelve a intentar.', 'err', 8000); }
+  finally { b.disabled = false; b.textContent = EDIT_MOV ? 'Guardar cambios' : 'Guardar'; }
+}
 async function guardarMov() {
+  if (EDIT_MOV) return guardarEdicion();
   const m = recolectarMov(), err = [];
   if (m.area) return guardarPagoArea(m);
   if (!m.cliente_id) err.push('Elige el cliente');
