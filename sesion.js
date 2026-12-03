@@ -171,7 +171,7 @@ const Sesion = (() => {
     general:    { t:'General',           c:'#2E7D4F', ink:'#fff' },
     sindicatos: { t:'Sindicatos',        c:'#6B3FA0', ink:'#fff' },
   };
-  const NEG_DE = { dashboard:'planta', registro:'planta', pagos:'planta', viajes:'viajes', nomina:'general', usuarios:'general' };
+  const NEG_DE = { dashboard:'planta', registro:'planta', pagos:'planta', viajes:'viajes', nomina:'general', usuarios:'general', reporte_general:'general' };
   const PREFIJO = { dashboard:'Panel' };
   // Barra de arriba de TODAS las pantallas: [Inicio] › [Negocio] › sección ……… [Salir]
   // (Inicio = menú principal; el negocio = su menú). Va aquí para que sea la misma en todas partes.

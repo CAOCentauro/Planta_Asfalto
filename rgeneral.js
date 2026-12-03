@@ -1,0 +1,317 @@
+/**
+ * Reporte General: las cuentas, leer el Excel que se sube y armar el Excel que se baja.
+ * Lo usa reporte_general.html (y los tests). Nada aquí habla con el servidor.
+ *
+ * Cuenta de un cliente = cargos − pagos, como el Excel de Abi (A CUENTA y TOTAL), sin aplicar a cada conciliación.
+ *   Cargos: los capturados + producciones de planta del nombre ligado + conciliaciones de viajes de sus obras
+ *           (estos dos, desde la fecha "inicio" del cliente). Van sin IVA.
+ *   Un monto que incluye IVA (pago con factura) cuenta monto / (1 + %IVA): 200,000 al 16% → 172,413.79.
+ */
+const RG = (() => {
+  const NEG = { planta:'Planta', sindicatos:'Sindicatos', viajes:'Viajes locales', otros:'Otros' };
+  const ORDEN = ['planta', 'sindicatos', 'viajes', 'otros'];
+  const TOL = 0.5;
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const clave = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const cuenta = (monto, iva, pct) => iva ? r2(monto / (1 + (Number(pct) || 0) / 100)) : r2(monto);
+  const F10 = s => String(s || '').slice(0, 10);
+
+  // ── Cuentas ──────────────────────────────────────────
+  // datos = { clientes, movs, sistema:{ producciones, conciliaciones } } (lo que da rg_datos); corte = 'yyyy-mm-dd'
+  function calcular(datos, corte) {
+    const sis = datos.sistema || {};
+    const clientes = (datos.clientes || []).filter(c => c.estado !== 'BAJA').map(c => {
+      const desde = c.inicio || '';
+      const dentro = f => f && (!corte || f <= corte);
+      const lineas = [];
+      (datos.movs || []).filter(m => m.cliente_id === c.id && m.estado !== 'ANULADO' && dentro(F10(m.fecha)))
+        .forEach(m => lineas.push({ ...m, fecha:F10(m.fecha), auto:false }));
+      if (c.nombre_planta) (sis.producciones || []).filter(p => p.cliente === c.nombre_planta && F10(p.fecha) >= desde && dentro(F10(p.fecha)))
+        .forEach(p => lineas.push({ id:'P|' + p.id_prod, fecha:F10(p.fecha), tipo:'CARGO', auto:'planta', referencia:p.id_prod,
+          concepto:`Producción ${p.id_prod} · ${fmtN(p.tons)} t`, monto:r2(p.importe), iva:false, iva_pct:0, cuenta:r2(p.importe) }));
+      const obras = new Set((c.obras || []).map(clave));
+      if (obras.size) (sis.conciliaciones || []).filter(x => obras.has(clave(x.obra)) && F10(x.hasta) >= desde && dentro(F10(x.hasta)))
+        .forEach(x => lineas.push({ id:`V|${x.n}|${x.obra}`, fecha:F10(x.hasta), tipo:'CARGO', auto:'viajes', referencia:'CONC ' + x.n,
+          concepto:`Conciliación ${x.n} · ${x.obra} (${fCorta(x.desde)} al ${fCorta(x.hasta)})`, monto:r2(x.importe), iva:false, iva_pct:0, cuenta:r2(x.importe) }));
+      lineas.sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === 'CARGO' ? -1 : 1) || a.fecha.localeCompare(b.fecha) || String(a.id).localeCompare(String(b.id)));
+      const cargos = r2(lineas.filter(l => l.tipo === 'CARGO').reduce((s, l) => s + l.cuenta, 0));
+      const pagos = r2(lineas.filter(l => l.tipo === 'PAGO').reduce((s, l) => s + l.cuenta, 0));
+      return { ...c, lineas, cargos, pagos, saldo:r2(cargos - pagos) };
+    });
+    const suma = lista => ({ n:lista.length, cargos:r2(lista.reduce((s, c) => s + c.cargos, 0)),
+      pagos:r2(lista.reduce((s, c) => s + c.pagos, 0)), saldo:r2(lista.reduce((s, c) => s + c.saldo, 0)) });
+    const vivos = clientes.filter(c => !c.vencida), vencidos = clientes.filter(c => c.vencida);
+    const negocios = {};
+    ORDEN.forEach(k => {
+      const cs = vivos.filter(c => c.negocio === k).sort(porGrupo);
+      const grupos = [...new Set(cs.map(c => c.grupo).filter(Boolean))].map(g => ({ grupo:g, ...suma(cs.filter(c => c.grupo === g)) }));
+      negocios[k] = { nombre:NEG[k], clientes:cs, grupos, ...suma(cs) };
+    });
+    return { corte, clientes, negocios, total:suma(vivos), vencida:{ clientes:vencidos.sort((a, b) => ORDEN.indexOf(a.negocio) - ORDEN.indexOf(b.negocio) || porGrupo(a, b)), ...suma(vencidos) },
+             general:suma(clientes) };
+  }
+  const porGrupo = (a, b) => (a.grupo || '~').localeCompare(b.grupo || '~') || a.nombre.localeCompare(b.nombre);
+
+  // Lo del sistema que no está ligado a ningún cliente del reporte (para avisar en Clientes)
+  function sinLigar(datos) {
+    const cs = (datos.clientes || []).filter(c => c.estado !== 'BAJA');
+    const planta = new Set(cs.map(c => c.nombre_planta).filter(Boolean));
+    const obras = new Set(cs.flatMap(c => (c.obras || []).map(clave)));
+    const sis = datos.sistema || {};
+    const p = {};
+    (sis.producciones || []).filter(x => !planta.has(x.cliente)).forEach(x => { p[x.cliente] = r2((p[x.cliente] || 0) + x.importe); });
+    const v = {};
+    (sis.conciliaciones || []).filter(x => !obras.has(clave(x.obra))).forEach(x => { v[x.obra] = v[x.obra] || { obra:x.obra, cliente:x.cliente, importe:0 }; v[x.obra].importe = r2(v[x.obra].importe + x.importe); });
+    return { planta:Object.entries(p).map(([cliente, importe]) => ({ cliente, importe })).sort((a, b) => a.cliente.localeCompare(b.cliente)),
+             viajes:Object.values(v).sort((a, b) => a.obra.localeCompare(b.obra)) };
+  }
+
+  // ── Leer el Excel que se sube ─────────────────────────
+  // filas: arreglo de renglones; cada renglón [A, B, C, D, E, …] con números, textos, Date o null
+  // (las celdas que son parte de una combinación, salvo la primera, llegan en null).
+  // Fecha: también si viene de otra ventana (instanceof Date no sirve entre ventanas)
+  const esFecha = v => Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v);
+  const txt = v => v == null ? '' : esFecha(v) ? '' : String(v).trim();
+  const esNum = v => typeof v === 'number' && isFinite(v);
+  const iso = d => d.toISOString().slice(0, 10);
+  const vacio = r => !r || r.every(v => v == null || (typeof v === 'string' && !v.trim()));
+  // "A/C 05/06/26" → 2026-06-05
+  const fechaTexto = s => { const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (!m) return '';
+    const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; };
+  function negocioDe(seccion) {
+    const s = clave(seccion);
+    if (/PLANTA|ASFALTO/.test(s)) return 'planta';
+    if (/COCOIN|SINDICAT|PUEBLA|MANZANILLO|COLIMA/.test(s)) return 'sindicatos';
+    if (/LOCAL|SUCOSA|VIAJE|ACARREO|FLETE/.test(s)) return 'viajes';
+    return 'otros';
+  }
+  // Un abono que se anotó ya dividido entre 1.16 (129,310.34): se sube como lo que llegó (150,000 con factura)
+  function ivaDetectado(x) {
+    if (!esNum(x) || Number.isInteger(x)) return null;
+    const con = x * 1.16, redondo = Math.round(con / 10) * 10;
+    return Math.abs(con - redondo) < 0.03 ? redondo : null;
+  }
+
+  // Formato del reporte de Abi: secciones (PLANTA, COCOIN, LOCALES…), un bloque por cliente con encabezado
+  // (A CUENTA / TOTAL), cargos en TOTAL (o TOTAL C/IVA y S/IVA), pagos en A CUENTA, y renglones de TOTALES.
+  function leerReporte(nombreHoja, filas, hoy) {
+    const vencida = /VENCIDA/i.test(nombreHoja);
+    let fechaHoja = '', seccion = '', cli = null, cIva = false, cerrable = false;
+    const clientes = [], avisos = [];
+    const nuevo = (nombre, i) => {
+      nombre = txt(nombre).replace(/\s+/g, ' ').toUpperCase();
+      const neg = negocioDe(seccion), sec = clave(seccion);
+      cli = { nombre, negocio:neg, grupo:/^(PLANTA|LOCALES?|SINDICATOS?|OTROS|VIAJES( LOCALES)?|REPORTE GENERAL|CARTERA VENCIDA)$/.test(sec) ? '' : sec, vencida, movs:[], fila:i + 1 };
+      clientes.push(cli);
+      return cli;
+    };
+    filas.forEach((r, i) => {
+      r = r || [];
+      const [a, b, c, d, e] = [0, 1, 2, 3, 4].map(k => r[k] == null ? null : r[k]);
+      const A = txt(a).toUpperCase().replace(/\s+/g, ' ');
+      const fila = i + 1;
+      if (/FECHA DE (ACTUALIZACI|CORTE)/.test(clave(A))) { const f = r.find(esFecha); if (f) fechaHoja = iso(f); return; }
+      if (vacio(r)) { if (cerrable) { cli = null; cerrable = false; } return; }
+      if (/\bTOTAL/.test(clave(A))) {                                                 // TOTALES, TOTAL FINAL, … TOTAL
+        // En TOTALES, lo que dice el Excel tiene que dar lo mismo que los renglones que se tomaron
+        if (cli && clave(A) === 'TOTALES') {
+          const suma = (t, k) => r2(cli.movs.filter(m => m.tipo === t).reduce((s, m) => s + m[k], 0));
+          if (esNum(c) && Math.abs(c - suma('PAGO', 'cuenta')) > TOL) avisos.push(`${cli.nombre}: en el renglón ${fila} el Excel dice A CUENTA ${fmtN(c)} y los pagos que se tomaron suman ${fmtN(suma('PAGO', 'cuenta'))}`);
+          if (esNum(d) && Math.abs(d - suma('CARGO', cIva ? 'monto' : 'cuenta')) > TOL) avisos.push(`${cli.nombre}: en el renglón ${fila} el Excel dice TOTAL ${fmtN(d)} y los cargos que se tomaron suman ${fmtN(suma('CARGO', cIva ? 'monto' : 'cuenta'))}`);
+        }
+        cerrable = true; return;
+      }
+      const encabezado = [c, d, e].some(v => !esNum(v) && /TOTAL|CUENTA/i.test(txt(v)));
+      if (!A && b == null) { cerrable = true; return; }                               // subtotal (solo la fórmula) o "TOTAL" en C
+      if (encabezado) { nuevo(A || txt(b), i); cIva = /C\/?\s*IVA/i.test(txt(d)) && /S\/?\s*IVA/i.test(txt(e)); cerrable = false; return; }
+      const nums = [b, c, d, e].some(esNum) || esFecha(b);
+      if (A && !nums && !txt(b) && [c, d, e].every(v => v == null || txt(v) === '')) { seccion = A; cli = null; cerrable = false; return; }   // sección
+      const fecha = esFecha(b) ? iso(b) : fechaTexto(b) || fechaHoja || hoy;
+      const ref = esFecha(b) || esNum(b) || fechaTexto(b) ? '' : txt(b);
+      let cargo = null, iva = false;
+      if (cIva && esNum(d)) { cargo = d; iva = true; }
+      else if (esNum(d)) cargo = d;
+      else if (esNum(e)) cargo = e;
+      if (cargo != null) {
+        if (!cli) nuevo(A, i);                                                        // un cliente de un solo renglón (nombre y saldo)
+        const m = { fila, tipo:'CARGO', fecha, concepto:A || ref || 'Cargo', referencia:A ? ref : '', monto:r2(cargo), iva, iva_pct:iva ? 16 : 0 };
+        const extra = [b, c].filter(esNum);
+        if (extra.length) m.notas = 'En el Excel: ' + extra.map(fmtN).join(' y ');
+        if (iva && esNum(e) && Math.abs(cuenta(d, true, 16) - e) > 0.05) avisos.push(`Renglón ${fila}: el TOTAL S/IVA (${fmtN(e)}) no es C/IVA ÷ 1.16`);
+        m.cuenta = cuenta(m.monto, m.iva, m.iva_pct);
+        cli.movs.push(m);
+        cerrable = false;
+        return;
+      }
+      if (esNum(c)) {
+        if (!cli) { avisos.push(`Renglón ${fila}: hay un pago (${fmtN(c)}) sin cliente arriba; no se toma`); return; }
+        const con = ivaDetectado(c);
+        const m = { fila, tipo:'PAGO', fecha, concepto:A || ref || 'Pago', referencia:A ? ref : '', monto:con ? con : r2(c), iva:!!con, iva_pct:con ? 16 : 0 };
+        if (con) m.nota_iva = `En el Excel decía ${fmtN(c)} (ya dividido entre 1.16)`;
+        m.cuenta = con ? r2(c) : cuenta(m.monto, false, 0);
+        cli.movs.push(m);
+        cerrable = false;
+        return;
+      }
+      if (cli && A) avisos.push(`Renglón ${fila}: «${A}» no tiene monto; no se toma`);
+    });
+    return { hoja:nombreHoja, fecha:fechaHoja, clientes:clientes.filter(c => c.movs.length && c.nombre), avisos };
+  }
+
+  // Formato de la plantilla: hoja MOVIMIENTOS (y CLIENTES, opcional) con encabezados en el primer renglón
+  const COLS_PLANTILLA = ['CLIENTE', 'FECHA', 'TIPO', 'CONCEPTO', 'REFERENCIA', 'MONTO', 'INCLUYE IVA', '% IVA', 'FORMA DE PAGO', 'NOTAS'];
+  const COLS_PLANTILLA_CLI = ['CLIENTE', 'NEGOCIO', 'GRUPO', 'CARTERA VENCIDA'];
+  function leerPlantilla(filasMovs, filasCli, hoy) {
+    const idx = (enc, n) => enc.findIndex(h => clave(h).replace(/[^A-Z% ]/g, '') === clave(n).replace(/[^A-Z% ]/g, ''));
+    const avisos = [], porNombre = {};
+    const cli = nombre => porNombre[clave(nombre)] = porNombre[clave(nombre)] || { nombre:clave(nombre), negocio:'otros', grupo:'', vencida:false, movs:[] };
+    if (filasCli && filasCli.length) {
+      const enc = (filasCli[0] || []).map(txt);
+      const k = Object.fromEntries(COLS_PLANTILLA_CLI.map(n => [n, idx(enc, n)]));
+      filasCli.slice(1).forEach(r => {
+        if (vacio(r) || !txt(r[k.CLIENTE])) return;
+        const c = cli(r[k.CLIENTE]);
+        const neg = clave(r[k.NEGOCIO]);
+        c.negocio = Object.keys(NEG).find(x => clave(NEG[x]) === neg || x.toUpperCase() === neg) || negocioDe(neg);
+        if (k.GRUPO >= 0) c.grupo = clave(r[k.GRUPO]);
+        c.vencida = /^S/i.test(txt(r[k['CARTERA VENCIDA']]));
+      });
+    }
+    const enc = (filasMovs[0] || []).map(txt);
+    const k = Object.fromEntries(COLS_PLANTILLA.map(n => [n, idx(enc, n)]));
+    ['CLIENTE', 'FECHA', 'TIPO', 'MONTO'].forEach(n => { if (k[n] < 0) avisos.push(`Falta la columna ${n} en MOVIMIENTOS`); });
+    if (avisos.length) return { hoja:'MOVIMIENTOS', clientes:[], avisos };
+    filasMovs.slice(1).forEach((r, i) => {
+      if (vacio(r)) return;
+      const fila = i + 2, v = n => k[n] >= 0 ? r[k[n]] : null;
+      const nombre = txt(v('CLIENTE')), tipo = /^P/i.test(txt(v('TIPO'))) ? 'PAGO' : /^C/i.test(txt(v('TIPO'))) ? 'CARGO' : '';
+      const monto = esNum(v('MONTO')) ? v('MONTO') : parseFloat(String(v('MONTO') || '').replace(/[$,\s]/g, ''));
+      const f = v('FECHA'), fecha = esFecha(f) ? iso(f) : /^\d{4}-\d{2}-\d{2}/.test(txt(f)) ? txt(f).slice(0, 10) : fechaTexto(f);
+      if (!nombre || !tipo || !(monto > 0) || !fecha) { avisos.push(`Renglón ${fila}: falta cliente, tipo (PAGO o CARGO), fecha o monto; no se toma`); return; }
+      const iva = /^S/i.test(txt(v('INCLUYE IVA'))), pct = iva ? (esNum(v('% IVA')) ? (v('% IVA') < 1 ? v('% IVA') * 100 : v('% IVA')) : 16) : 0;
+      const m = { fila, tipo, fecha, concepto:txt(v('CONCEPTO')) || (tipo === 'PAGO' ? 'Pago' : 'Cargo'), referencia:txt(v('REFERENCIA')),
+                  monto:r2(monto), iva, iva_pct:r2(pct), forma:txt(v('FORMA DE PAGO')), notas:txt(v('NOTAS')) };
+      m.cuenta = cuenta(m.monto, m.iva, m.iva_pct);
+      cli(nombre).movs.push(m);
+    });
+    return { hoja:'MOVIMIENTOS', clientes:Object.values(porNombre).filter(c => c.movs.length), avisos };
+  }
+
+  // ── Excel que se baja (ExcelJS) ───────────────────────
+  const FMT = '_-"$"* #,##0.00_-;\\-"$"* #,##0.00_-;_-"$"* "-"??_-;_-@_-';
+  const COLOR = { seccion:'FFF4B183', cliente:'FFDDEBF7', total:'FFFFE699', cuenta:'FFE2EFDA', amarillo:'FFFFFF00', gran:'FFC6E0B4' };
+  const relleno = c => ({ type:'pattern', pattern:'solid', fgColor:{ argb:c } });
+  const fechaX = f => { const [y, m, d] = String(f).split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+
+  function hojaCuentas(libro, titulo, corte, bloques, pieTotales) {
+    const ws = libro.addWorksheet(titulo.slice(0, 31));
+    ws.columns = [{ width:62 }, { width:14 }, { width:18 }, { width:18 }, { width:44 }];
+    ws.mergeCells('A1:D1');
+    Object.assign(ws.getCell('A1'), { value:titulo, font:{ bold:true, size:14 } });
+    ws.getCell('A2').value = 'FECHA DE CORTE'; ws.getCell('B2').value = fechaX(corte); ws.getCell('B2').numFmt = 'dd/mm/yyyy';
+    ['A2', 'B2'].forEach(k => { ws.getCell(k).fill = relleno(COLOR.amarillo); ws.getCell(k).font = { bold:true }; });
+    let r = 4;
+    const saldos = [];
+    bloques.forEach(({ seccion, clientes }) => {
+      if (!clientes.length) return;
+      ws.mergeCells(`A${r}:D${r}`);
+      Object.assign(ws.getCell(`A${r}`), { value:seccion.toUpperCase(), font:{ bold:true }, fill:relleno(COLOR.seccion) });
+      r += 2;
+      const filasSec = [];
+      clientes.forEach(c => {
+        const enc = ws.getRow(r);
+        enc.values = [c.nombre + (c.grupo ? ` (${c.grupo})` : ''), 'REF / FECHA', 'A CUENTA', 'TOTAL'];
+        enc.font = { bold:true };
+        enc.getCell(1).fill = relleno(COLOR.cliente); enc.getCell(3).fill = relleno(COLOR.cuenta); enc.getCell(4).fill = relleno(COLOR.total);
+        const r0 = ++r;
+        c.lineas.forEach(l => {
+          const fila = ws.getRow(r++);
+          const nota = l.iva ? `${l.tipo === 'PAGO' ? 'Pagó' : 'Importe'} ${fmtM(l.monto)} con IVA (${fmtN(l.iva_pct)}%)` : '';
+          fila.values = [l.concepto, l.tipo === 'PAGO' ? fechaX(l.fecha) : (l.referencia || fechaX(l.fecha)),
+                         l.tipo === 'PAGO' ? l.cuenta : null, l.tipo === 'CARGO' ? l.cuenta : null,
+                         [nota, l.auto ? 'del sistema' : '', l.notas || ''].filter(Boolean).join(' · ') || null];
+          if (fila.getCell(2).value instanceof Date) fila.getCell(2).numFmt = 'dd/mm/yyyy';
+        });
+        const r1 = r - 1;
+        const tot = ws.getRow(r);
+        tot.values = ['TOTALES', null, { formula:r1 >= r0 ? `SUM(C${r0}:C${r1})` : '0', result:c.pagos }, { formula:r1 >= r0 ? `SUM(D${r0}:D${r1})` : '0', result:c.cargos }];
+        tot.font = { bold:true };
+        const sal = ws.getRow(r + 1);
+        sal.values = [`${c.nombre} SALDO`, null, null, { formula:`D${r}-C${r}`, result:c.saldo }];
+        sal.font = { bold:true }; sal.getCell(1).fill = relleno(COLOR.total); sal.getCell(4).fill = relleno(COLOR.total);
+        filasSec.push(r + 1);
+        r += 3;
+      });
+      const st = ws.getRow(r);
+      st.values = [`TOTAL ${seccion.toUpperCase()}`, null, null, { formula:filasSec.map(x => 'D' + x).join('+'), result:r2(clientes.reduce((s, c) => s + c.saldo, 0)) }];
+      st.font = { bold:true }; st.getCell(1).fill = relleno(COLOR.gran); st.getCell(4).fill = relleno(COLOR.gran);
+      saldos.push({ seccion, fila:r });
+      r += 3;
+    });
+    if (pieTotales && saldos.length) {
+      const g = ws.getRow(r);
+      g.values = [pieTotales, null, null, { formula:saldos.map(s => 'D' + s.fila).join('+'), result:r2(bloques.reduce((s, b) => s + b.clientes.reduce((x, c) => x + c.saldo, 0), 0)) }];
+      g.font = { bold:true, size:12 }; g.getCell(1).fill = relleno(COLOR.gran); g.getCell(4).fill = relleno(COLOR.gran);
+    }
+    ws.getColumn(3).numFmt = FMT; ws.getColumn(4).numFmt = FMT;
+    ws.views = [{ state:'frozen', ySplit:2 }];
+    return ws;
+  }
+
+  function libroExcel(ExcelJS, res) {
+    const libro = new ExcelJS.Workbook();
+    libro.calcProperties.fullCalcOnLoad = true;          // que Excel recalcule las sumas al abrir
+    const bloques = ORDEN.map(k => ({ seccion:NEG[k], clientes:res.negocios[k].clientes }));
+    hojaCuentas(libro, 'REPORTE GENERAL', res.corte, bloques, 'TOTAL GENERAL (SIN CARTERA VENCIDA)');
+    if (res.vencida.clientes.length)
+      hojaCuentas(libro, 'CARTERA VENCIDA', res.corte, ORDEN.map(k => ({ seccion:NEG[k], clientes:res.vencida.clientes.filter(c => c.negocio === k) })), 'TOTAL CARTERA VENCIDA');
+    // Resumen por negocio y grupo
+    const ws = libro.addWorksheet('RESUMEN');
+    ws.columns = [{ width:36 }, { width:18 }, { width:18 }, { width:18 }];
+    ws.addRow(['RESUMEN AL ' + fCorta(res.corte).toUpperCase()]).font = { bold:true, size:13 };
+    ws.addRow([]);
+    ws.addRow(['', 'CARGOS', 'PAGOS', 'SALDO']).font = { bold:true };
+    ORDEN.forEach(k => {
+      const n = res.negocios[k];
+      if (!n.n) return;
+      ws.addRow([n.nombre, n.cargos, n.pagos, n.saldo]).font = { bold:true };
+      n.grupos.forEach(g => ws.addRow(['   ' + g.grupo, g.cargos, g.pagos, g.saldo]));
+    });
+    ws.addRow(['TOTAL (SIN CARTERA VENCIDA)', res.total.cargos, res.total.pagos, res.total.saldo]).font = { bold:true };
+    if (res.vencida.n) ws.addRow(['CARTERA VENCIDA', res.vencida.cargos, res.vencida.pagos, res.vencida.saldo]).font = { bold:true };
+    ws.addRow(['TOTAL GENERAL', res.general.cargos, res.general.pagos, res.general.saldo]).font = { bold:true };
+    [2, 3, 4].forEach(i => ws.getColumn(i).numFmt = FMT);
+    return libro;
+  }
+
+  function libroPlantilla(ExcelJS) {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('MOVIMIENTOS');
+    ws.columns = COLS_PLANTILLA.map((h, i) => ({ header:h, width:[34, 13, 10, 44, 16, 16, 13, 8, 16, 30][i] }));
+    ws.getRow(1).font = { bold:true };
+    ws.addRow(['EJEMPLO CLIENTE', fechaX('2026-11-18'), 'CARGO', 'Conciliación 7 · semana del 9 al 14 nov', 'CONC 7', 120000, 'NO', '', '', 'Borra estos dos renglones de ejemplo']);
+    ws.addRow(['EJEMPLO CLIENTE', fechaX('2026-11-20'), 'PAGO', 'Pago con factura', 'Factura A-123', 116000, 'SI', 16, 'Transferencia', 'Cuenta 100,000 para el saldo']);
+    ws.getColumn(2).numFmt = 'dd/mm/yyyy'; ws.getColumn(6).numFmt = FMT;
+    const wc = libro.addWorksheet('CLIENTES');
+    wc.columns = COLS_PLANTILLA_CLI.map((h, i) => ({ header:h, width:[34, 18, 18, 16][i] }));
+    wc.getRow(1).font = { bold:true };
+    wc.addRow(['EJEMPLO CLIENTE', 'Viajes locales', '', 'NO']);
+    const wl = libro.addWorksheet('CÓMO LLENARLA');
+    wl.columns = [{ width:110 }];
+    ['Un renglón por cada cargo (lo que se le cobra) o pago (lo que pagó).',
+     'TIPO: CARGO o PAGO. MONTO: el número, sin signo de pesos.',
+     'INCLUYE IVA: SI si el monto trae IVA (por ejemplo, un pago con factura). % IVA: 16, 8 u otro. El sistema cuenta el monto sin el IVA.',
+     'Los cargos (conciliaciones, producciones) se escriben sin IVA, con INCLUYE IVA = NO.',
+     'CLIENTES (opcional): NEGOCIO puede ser Planta, Viajes locales, Sindicatos u Otros. GRUPO: por ejemplo Puebla, Manzanillo o Colima.',
+     'También se puede subir el Excel del reporte general tal como está (hojas REALES y CARTERA VENCIDA).'].forEach(t => wl.addRow([t]));
+    return libro;
+  }
+
+  const fmtN = v => new Intl.NumberFormat('es-MX', { maximumFractionDigits:2 }).format(Number(v) || 0);
+  const fmtM = v => '$' + new Intl.NumberFormat('es-MX', { minimumFractionDigits:2, maximumFractionDigits:2 }).format(Number(v) || 0);
+  const fCorta = f => f ? new Date(F10(f) + 'T12:00:00').toLocaleDateString('es-MX', { day:'numeric', month:'short', year:'numeric' }) : '';
+
+  return { NEG, ORDEN, TOL, r2, clave, cuenta, calcular, sinLigar, leerReporte, leerPlantilla, negocioDe, ivaDetectado,
+           libroExcel, libroPlantilla, COLS_PLANTILLA, fmtN, fmtM, fCorta };
+})();
+if (typeof module !== 'undefined') module.exports = RG;

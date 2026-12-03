@@ -4,9 +4,9 @@
  * Lo que va al Apps Script (POST) no pasa por aquí.
  */
 
-const CACHE_NAME = 'planta-v68';
+const CACHE_NAME = 'planta-v69';
 const APP_SHELL  = ['/', '/index.html', '/registro.html', '/compras.html', '/pagos.html', '/nomina.html', '/dashboard.html', '/viajes.html',
-                    '/usuarios.html', '/sesion.js', '/cobranza.js', '/comprobantes.js', '/agregados.js', '/estilo.css', '/manifest.json', '/icono.png'];
+                    '/usuarios.html', '/reporte_general.html', '/sesion.js', '/rgeneral.js', '/cobranza.js', '/comprobantes.js', '/agregados.js', '/estilo.css', '/manifest.json', '/icono.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
