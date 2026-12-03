@@ -194,11 +194,15 @@ tfoot td{font-weight:700;border-bottom:none}
   <!-- SUBIR EXCEL -->
   <section class="vista" id="v-subir">
     <div class="card">
-      <h2>Subir lo de antes con un Excel<span class="u">Se puede subir el Excel del reporte general tal como está, o la plantilla</span></h2>
+      <h2>Subir lo de antes con un Excel<span class="u">Se sube la plantilla. Si subes el Excel del reporte general, te lo regresa en la plantilla para revisarlo</span></h2>
       <div class="fila-b f"><button class="btn sm" onclick="bajarPlantilla()">Bajar plantilla</button></div>
       <div class="f"><label>Archivo de Excel (.xlsx)</label><input type="file" id="s-arch" accept=".xlsx"></div>
       <div id="s-hojas"></div>
       <div id="s-avisos"></div>
+      <div id="s-rev" style="display:none">
+        <div id="s-rev-res" class="res warn"></div>
+        <div class="fila-b" style="margin-top:10px"><button class="btn p" id="s-rev-b" onclick="bajarRevision()">Bajar para revisar</button></div>
+      </div>
     </div>
     <div class="card" id="s-prev-card" style="display:none">
       <h2>Revisa antes de subir<span class="u">Corrige el negocio y el grupo de cada cliente. Quita la palomita a lo que no quieras subir.</span></h2>
@@ -481,7 +485,7 @@ $('#s-arch').addEventListener('change', async e => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await f.arrayBuffer());
     prepararSubida(f.name, wb.worksheets.map(ws => ({ nombre:ws.name, filas:matriz(ws) })));
-    aviso('Listo: revisa abajo antes de subir', 'ok', 3000);
+    aviso(SUB.plantilla ? 'Listo: revisa abajo antes de subir' : 'Listo: baja la plantilla para revisar', 'ok', 3000);
   } catch(err) { aviso('No se pudo leer el Excel: ' + esc(err.message), 'err', 10000); }
 });
 // Celdas de ExcelJS → valores (las de una combinación, salvo la primera, en null)
@@ -515,20 +519,43 @@ function prepararSubida(archivo, hojas) {
   $('#s-hojas').innerHTML = plantilla ? '<div class="hint">Plantilla: se toman las hojas MOVIMIENTOS y CLIENTES.</div>'
     : `<label>Hojas que se suben</label><div class="chk">${hojas.map(h => `<label><input type="checkbox" data-hoja="${esc(h.nombre)}"${usar.has(h.nombre) ? ' checked' : ''}> ${esc(h.nombre)}${h.vencida ? ' <small>(cartera vencida)</small>' : ''}</label>`).join('')}</div>
       <div class="hint">Si un cliente está en dos hojas se tomaría dos veces: deja solo las que van.</div>`;
-  armarSubida();
+  if (plantilla) armarSubida(); else armarRevision();
 }
 $('#s-hojas').addEventListener('change', e => {
   const i = e.target.closest('[data-hoja]'); if (!i || !SUB) return;
   if (i.checked) SUB.usar.add(i.dataset.hoja); else SUB.usar.delete(i.dataset.hoja);
-  armarSubida();
+  armarRevision();
 });
+// El Excel del reporte general no se sube directo: se regresa en la plantilla con lo que hay que revisar
+function armarRevision() {
+  $('#s-prev-card').style.display = 'none'; $('#s-avisos').innerHTML = '';
+  SUB.rev = RG.revisarReporte(SUB.hojas.filter(h => SUB.usar.has(h.nombre)), hoy());
+  const r = SUB.rev, noCuadra = r.clientes.filter(c => c.excel && Math.abs(c.movs.reduce((s, m) => s + (m.tipo === 'CARGO' ? m.cuenta : -m.cuenta), 0) - c.excel.valor) > 1).length;
+  $('#s-rev').style.display = '';
+  $('#s-rev-b').disabled = !r.renglones;
+  $('#s-rev-res').innerHTML = r.renglones ? `Este es el Excel del reporte general: no se sube directo. Bájalo convertido a la plantilla, revisa lo marcado en amarillo y sube ese archivo.<br>
+    <b>${r.renglones}</b> renglones de <b>${r.clientes.length}</b> clientes · <b>${r.porRevisar}</b> por revisar · <b>${r.sinFecha}</b> sin fecha${noCuadra ? ` · <b>${noCuadra}</b> no cuadran` : ''}`
+    : 'No se encontraron renglones en las hojas elegidas.';
+}
+async function bajarRevision() {
+  const b = $('#s-rev-b'); b.disabled = true;
+  try { await descargar(await libroDe(X => RG.libroRevision(X, SUB.rev)), `PARA REVISAR ${SUB.archivo.replace(/\.xlsx$/i, '')}.xlsx`); }
+  catch(e) { aviso('No se pudo armar la plantilla: ' + esc(e.message), 'err', 8000); }
+  finally { b.disabled = false; }
+}
 function armarSubida() {
   const h0 = hoy();
-  let leidos = [];
-  if (SUB.plantilla) {
-    const m = SUB.hojas.find(h => RG.clave(h.nombre) === 'MOVIMIENTOS'), c = SUB.hojas.find(h => RG.clave(h.nombre) === 'CLIENTES');
-    leidos = [RG.leerPlantilla(m.filas, c ? c.filas : null, h0)];
-  } else leidos = SUB.hojas.filter(h => SUB.usar.has(h.nombre)).map(h => RG.leerReporte(h.nombre, h.filas, h0));
+  $('#s-rev').style.display = 'none';
+  const m = SUB.hojas.find(h => RG.clave(h.nombre) === 'MOVIMIENTOS'), c = SUB.hojas.find(h => RG.clave(h.nombre) === 'CLIENTES');
+  const leidos = [RG.leerPlantilla(m.filas, c ? c.filas : null, h0)];
+  // Un renglón incompleto (sin fecha, monto…) detiene toda la subida: primero se corrige el archivo
+  const errores = leidos[0].errores || [];
+  if (errores.length) {
+    SUB.clientes = [];
+    $('#s-prev-card').style.display = 'none';
+    $('#s-avisos').innerHTML = `<div class="res err"><b>No se sube nada:</b> corrige ${errores.length === 1 ? 'este renglón' : `estos ${errores.length} renglones`} en el archivo y vuelve a subirlo.<br>${errores.slice(0, 40).map(esc).join('<br>')}${errores.length > 40 ? `<br>… y ${errores.length - 40} más` : ''}</div>`;
+    return;
+  }
   const avisos = leidos.flatMap(x => x.avisos.map(a => (leidos.length > 1 ? x.hoja + ': ' : '') + a));
   SUB.clientes = leidos.flatMap(x => x.clientes.map(c => ({ ...c, hoja:x.hoja })));
   // Repetidos con el mismo nombre en dos hojas
@@ -604,7 +631,7 @@ async function subir() {
     const j = await api({ action:'rg_importar', datos:{ id:nuevoId(), lote:{ archivo:SUB.archivo }, movs,
       clientes:cs.filter(c => !c.existe).map(c => ({ nombre:c.nombre, negocio:c.negocio, grupo:c.grupo, vencida:c.vencida })) } }, 180000);
     aviso(`Listo: se subieron ${j.movs} renglones${j.clientes ? ` y ${j.clientes} clientes nuevos` : ''}`, 'ok', 8000);
-    SUB = null; $('#s-arch').value = ''; $('#s-hojas').innerHTML = ''; $('#s-avisos').innerHTML = ''; $('#s-prev-card').style.display = 'none';
+    SUB = null; $('#s-arch').value = ''; $('#s-hojas').innerHTML = ''; $('#s-avisos').innerHTML = ''; $('#s-rev').style.display = 'none'; $('#s-prev-card').style.display = 'none';
     await cargar(); pintarLotes();
   } catch(e) { aviso('No se subió nada: ' + esc(e.message), 'err', 12000); }
   finally { b.disabled = false; b.textContent = 'Subir'; }
