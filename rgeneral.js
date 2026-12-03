@@ -203,6 +203,8 @@ const RG = (() => {
   }
 
   // Formato de la plantilla: hoja MOVIMIENTOS (y CLIENTES, opcional) con encabezados en el primer renglón
+  const FORMAS = ['Transferencia', 'Efectivo', 'Cheque', 'Depósito', 'Otro'];   // igual que FORMAS_PAGO de Pagos.gs (el simulador lo revisa)
+  const formaDe = t => FORMAS.find(f => clave(f) === clave(t)) || null;          // "transferencia", "DEPOSITO" → la del sistema
   const COLS_PLANTILLA = ['CLIENTE', 'FECHA', 'TIPO', 'CONCEPTO', 'REFERENCIA', 'MONTO', 'INCLUYE IVA', '% IVA', 'FORMA DE PAGO', 'NOTAS'];
   const COLS_PLANTILLA_CLI = ['CLIENTE', 'NEGOCIO', 'GRUPO', 'CARTERA VENCIDA'];
   function leerPlantilla(filasMovs, filasCli, hoy) {
@@ -232,10 +234,13 @@ const RG = (() => {
       const monto = esNum(v('MONTO')) ? v('MONTO') : parseFloat(String(v('MONTO') || '').replace(/[$,\s]/g, ''));
       const f = v('FECHA'), fecha = esFecha(f) ? iso(f) : /^\d{4}-\d{2}-\d{2}/.test(txt(f)) ? txt(f).slice(0, 10) : fechaTexto(f);
       const falta = [!nombre && 'cliente', !tipo && 'tipo (CARGO o PAGO)', !fecha && 'fecha', !(monto > 0) && 'monto'].filter(Boolean);
-      if (falta.length) { errores.push(`Renglón ${fila}${nombre ? ' (' + nombre + ')' : ''}: falta ${falta.join(', ')}`); return; }
+      const quien = `Renglón ${fila}${nombre ? ' (' + nombre + ')' : ''}`;
+      if (falta.length) { errores.push(`${quien}: falta ${falta.join(', ')}`); return; }
+      const fTxt = tipo === 'PAGO' ? txt(v('FORMA DE PAGO')) : '', forma = fTxt ? formaDe(fTxt) : '';
+      if (forma == null) { errores.push(`${quien}: la forma de pago «${fTxt}» no existe; usa ${FORMAS.slice(0, -1).join(', ')} u ${FORMAS[FORMAS.length - 1]}, o déjala vacía`); return; }
       const iva = /^S/i.test(txt(v('INCLUYE IVA'))), pct = iva ? (esNum(v('% IVA')) ? (v('% IVA') < 1 ? v('% IVA') * 100 : v('% IVA')) : 16) : 0;
       const m = { fila, tipo, fecha, concepto:txt(v('CONCEPTO')) || (tipo === 'PAGO' ? 'Pago' : 'Cargo'), referencia:txt(v('REFERENCIA')),
-                  monto:r2(monto), iva, iva_pct:r2(pct), forma:txt(v('FORMA DE PAGO')), notas:txt(v('NOTAS')) };
+                  monto:r2(monto), iva, iva_pct:r2(pct), forma, notas:txt(v('NOTAS')) };
       m.cuenta = cuenta(m.monto, m.iva, m.iva_pct);
       cli(nombre).movs.push(m);
     });
@@ -261,6 +266,17 @@ const RG = (() => {
     const f = a => `${a}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
     if (f(y) > fechaHoja) y--;
     return f(y);
+  }
+  // Listas para elegir en el Excel (TIPO, INCLUYE IVA, FORMA DE PAGO; en CLIENTES, NEGOCIO y CARTERA VENCIDA)
+  function listasExcel(ws, cols) {
+    const L = { 'TIPO':['CARGO', 'PAGO'], 'INCLUYE IVA':['SI', 'NO'], 'FORMA DE PAGO':FORMAS,
+                'NEGOCIO':ORDEN.map(k => NEG[k]), 'CARTERA VENCIDA':['SI', 'NO'] };
+    cols.forEach((h, i) => {
+      if (!L[h]) return;
+      const col = String.fromCharCode(65 + i);
+      ws.dataValidations.add(`${col}2:${col}3000`, { type:'list', allowBlank:true, formulae:[`"${L[h].join(',')}"`],
+        showErrorMessage:true, errorStyle:'stop', errorTitle:h, error:'Elige una de la lista: ' + L[h].join(', ') });
+    });
   }
   function revisarReporte(hojas, hoy) {
     const leidas = hojas.map(h => ({ h, x:leerReporte(h.nombre, h.filas, hoy) }));
@@ -303,11 +319,13 @@ const RG = (() => {
       if (!m.fecha) row.getCell(3).fill = amarillo;
     }));
     ws.getColumn(3).numFmt = 'dd/mm/yyyy'; ws.getColumn(7).numFmt = FMT; ws.getColumn(13).numFmt = FMT;
+    listasExcel(ws, cols);
     ws.autoFilter = { from:'A1', to:`M${ws.rowCount}` };
     const wc = libro.addWorksheet('CLIENTES');
     wc.columns = COLS_PLANTILLA_CLI.map((h, i) => ({ header:h, width:[40, 18, 18, 16][i] }));
     wc.getRow(1).font = negritas;
     rev.clientes.forEach(c => wc.addRow([c.nombre, NEG[c.negocio] || 'Otros', c.grupo, c.vencida ? 'SI' : 'NO']));
+    listasExcel(wc, COLS_PLANTILLA_CLI);
     // Verificación: lo que dice el Excel contra lo que suman los renglones (con fórmulas: se recalcula al corregir)
     const wv = libro.addWorksheet('VERIFICACIÓN', { views:[{ state:'frozen', ySplit:1 }] });
     wv.columns = ['HOJA', 'CLIENTE', 'SEGÚN TU EXCEL', 'RENGLÓN', 'CARGOS', 'ABONOS', 'SALDO', 'DIFERENCIA', 'REVISAR']
@@ -346,6 +364,7 @@ const RG = (() => {
     ['Esta es tu hoja del reporte general convertida a la plantilla. Revisa los renglones con algo en REVISAR (en amarillo).',
      'Falta fecha: pon la fecha del cargo o del pago. Sin fecha no se puede subir.',
      'Probable pago con IVA / Revisa IVA: si el pago llegó con factura, pon en MONTO lo que llegó, INCLUYE IVA = SI y % IVA = 16.',
+     'FORMA DE PAGO (solo en pagos): elige de la lista (Transferencia, Efectivo, Cheque, Depósito u Otro) o déjala vacía.',
      'Confirma fecha: la fecha salió del concepto (el último día que dice); revisa que sea la correcta. Confirma monto: revisa la cuenta.',
      'VERIFICACIÓN: compara cada cliente con lo que dice tu Excel; se recalcula sola. "No cuadra" = hay que revisar ese cliente.',
      'Si cambias el nombre de un cliente, cámbialo igual en todos sus renglones y en CLIENTES.',
@@ -448,16 +467,19 @@ const RG = (() => {
     ws.addRow(['EJEMPLO CLIENTE', fechaX('2026-11-18'), 'CARGO', 'Conciliación 7 · semana del 9 al 14 nov', 'CONC 7', 120000, 'NO', '', '', 'Borra estos dos renglones de ejemplo']);
     ws.addRow(['EJEMPLO CLIENTE', fechaX('2026-11-20'), 'PAGO', 'Pago con factura', 'Factura A-123', 116000, 'SI', 16, 'Transferencia', 'Cuenta 100,000 para el saldo']);
     ws.getColumn(2).numFmt = 'dd/mm/yyyy'; ws.getColumn(6).numFmt = FMT;
+    listasExcel(ws, COLS_PLANTILLA);
     const wc = libro.addWorksheet('CLIENTES');
     wc.columns = COLS_PLANTILLA_CLI.map((h, i) => ({ header:h, width:[34, 18, 18, 16][i] }));
     wc.getRow(1).font = { bold:true };
     wc.addRow(['EJEMPLO CLIENTE', 'Viajes locales', '', 'NO']);
+    listasExcel(wc, COLS_PLANTILLA_CLI);
     const wl = libro.addWorksheet('CÓMO LLENARLA');
     wl.columns = [{ width:110 }];
     ['Un renglón por cada cargo (lo que se le cobra) o pago (lo que pagó).',
      'TIPO: CARGO o PAGO. MONTO: el número, sin signo de pesos.',
      'INCLUYE IVA: SI si el monto trae IVA (por ejemplo, un pago con factura). % IVA: 16, 8 u otro. El sistema cuenta el monto sin el IVA.',
      'Los cargos (conciliaciones, producciones) se escriben sin IVA, con INCLUYE IVA = NO.',
+     'FORMA DE PAGO (solo en pagos): elige de la lista (Transferencia, Efectivo, Cheque, Depósito u Otro) o déjala vacía.',
      'CLIENTES (opcional): NEGOCIO puede ser Planta, Viajes locales, Sindicatos u Otros. GRUPO: por ejemplo Puebla, Manzanillo o Colima.',
      'Si tienes el Excel del reporte general, súbelo y el sistema te lo regresa convertido a esta plantilla para revisar.'].forEach(t => wl.addRow([t]));
     return libro;
@@ -468,6 +490,6 @@ const RG = (() => {
   const fCorta = f => f ? new Date(F10(f) + 'T12:00:00').toLocaleDateString('es-MX', { day:'numeric', month:'short', year:'numeric' }) : '';
 
   return { NEG, ORDEN, TOL, r2, clave, cuenta, calcular, sinLigar, leerReporte, leerPlantilla, negocioDe, ivaDetectado,
-           revisarReporte, libroRevision, REV, fechaConcepto, libroExcel, libroPlantilla, COLS_PLANTILLA, fmtN, fmtM, fCorta };
+           revisarReporte, libroRevision, REV, fechaConcepto, FORMAS, libroExcel, libroPlantilla, COLS_PLANTILLA, fmtN, fmtM, fCorta };
 })();
 if (typeof module !== 'undefined') module.exports = RG;

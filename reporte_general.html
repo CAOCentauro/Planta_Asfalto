@@ -534,7 +534,7 @@ function armarRevision() {
   $('#s-rev').style.display = '';
   $('#s-rev-b').disabled = !r.renglones;
   $('#s-rev-res').innerHTML = r.renglones ? `Este es el Excel del reporte general: no se sube directo. Descárgalo convertido a la plantilla, revisa lo marcado en amarillo y sube ese archivo.<br>
-    <b>${r.renglones}</b> renglones de <b>${r.clientes.length}</b> cliente${r.clientes.length === 1 ? '' : 's'} · <b>${r.porRevisar}</b> por revisar · <b>${r.sinFecha}</b> sin fecha${noCuadra ? ` · <b>${noCuadra}</b> no cuadran` : ''}`
+    <b>${r.renglones}</b> ${r.renglones === 1 ? 'renglón' : 'renglones'} de <b>${r.clientes.length}</b> cliente${r.clientes.length === 1 ? '' : 's'} · <b>${r.porRevisar}</b> por revisar · <b>${r.sinFecha}</b> sin fecha${noCuadra ? ` · <b>${noCuadra}</b> no cuadran` : ''}`
     : 'No se encontraron renglones en las hojas elegidas.';
 }
 async function bajarRevision() {
