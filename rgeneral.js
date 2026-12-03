@@ -18,14 +18,39 @@ const RG = (() => {
 
   // ── Cuentas ──────────────────────────────────────────
   // datos = { clientes, movs, sistema:{ producciones, conciliaciones } } (lo que da rg_datos); corte = 'yyyy-mm-dd'
+  // De qué cliente es cada movimiento: los del Reporte general por cliente_id; los capturados en Planta por el
+  // nombre ligado (nombre_planta); los de Viajes por la obra o, si no dice obra, por el cliente de sus obras.
+  function duenos(datos) {
+    const cs = (datos.clientes || []).filter(c => c.estado !== 'BAJA'), sis = datos.sistema || {};
+    const porPlanta = {}, porObra = {}, porCliObra = {};
+    cs.forEach(c => {
+      if (c.nombre_planta) porPlanta[clave(c.nombre_planta)] = c.id;
+      (c.obras || []).forEach(o => porObra[clave(o)] = c.id);
+    });
+    (sis.obras || []).concat(sis.conciliaciones || []).forEach(o => {
+      const id = porObra[clave(o.obra)];
+      if (id && o.cliente && !porCliObra[clave(o.cliente)]) porCliObra[clave(o.cliente)] = id;
+    });
+    const d = {};
+    (datos.movs || []).forEach(m => {
+      d[m.id] = !m.area ? m.cliente_id
+        : m.area === 'planta' ? porPlanta[clave(m.cliente_txt)] || ''
+        : m.area === 'viajes' ? (m.obra && porObra[clave(m.obra)]) || porCliObra[clave(m.cliente_txt)] || '' : '';
+    });
+    return d;
+  }
+  const AREA = { planta:'Planta', viajes:'Viajes' };
+
   function calcular(datos, corte) {
-    const sis = datos.sistema || {};
+    const sis = datos.sistema || {}, dueno = duenos(datos);
     const clientes = (datos.clientes || []).filter(c => c.estado !== 'BAJA').map(c => {
       const desde = c.inicio || '';
       const dentro = f => f && (!corte || f <= corte);
       const lineas = [];
-      (datos.movs || []).filter(m => m.cliente_id === c.id && m.estado !== 'ANULADO' && dentro(F10(m.fecha)))
-        .forEach(m => lineas.push({ ...m, fecha:F10(m.fecha), auto:false }));
+      // Lo capturado en Planta o Viajes cuenta desde la fecha "desde", igual que sus producciones y conciliaciones
+      (datos.movs || []).filter(m => dueno[m.id] === c.id && m.estado !== 'ANULADO' && dentro(F10(m.fecha)) && (!m.area || F10(m.fecha) >= desde))
+        .forEach(m => lineas.push({ ...m, fecha:F10(m.fecha), auto:false,
+          concepto:m.area ? `${m.concepto || 'Pago'} ${m.id} · capturado en ${AREA[m.area] || m.area}` : m.concepto }));
       if (c.nombre_planta) (sis.producciones || []).filter(p => p.cliente === c.nombre_planta && F10(p.fecha) >= desde && dentro(F10(p.fecha)))
         .forEach(p => lineas.push({ id:'P|' + p.id_prod, fecha:F10(p.fecha), tipo:'CARGO', auto:'planta', referencia:p.id_prod,
           concepto:`Producción ${p.id_prod} · ${fmtN(p.tons)} t`, monto:r2(p.importe), iva:false, iva_pct:0, cuenta:r2(p.importe) }));
@@ -62,8 +87,15 @@ const RG = (() => {
     (sis.producciones || []).filter(x => !planta.has(x.cliente)).forEach(x => { p[x.cliente] = r2((p[x.cliente] || 0) + x.importe); });
     const v = {};
     (sis.conciliaciones || []).filter(x => !obras.has(clave(x.obra))).forEach(x => { v[x.obra] = v[x.obra] || { obra:x.obra, cliente:x.cliente, importe:0 }; v[x.obra].importe = r2(v[x.obra].importe + x.importe); });
+    // Pagos capturados en Planta o Viajes que no caen en ningún cliente del reporte
+    const dueno = duenos(datos), pagos = {};
+    (datos.movs || []).filter(m => m.area && !dueno[m.id] && m.estado !== 'ANULADO').forEach(m => {
+      const k = (AREA[m.area] || m.area) + ' · ' + (m.cliente_txt || m.obra);
+      pagos[k] = r2((pagos[k] || 0) + (m.tipo === 'PAGO' ? m.cuenta : -m.cuenta));
+    });
     return { planta:Object.entries(p).map(([cliente, importe]) => ({ cliente, importe })).sort((a, b) => a.cliente.localeCompare(b.cliente)),
-             viajes:Object.values(v).sort((a, b) => a.obra.localeCompare(b.obra)) };
+             viajes:Object.values(v).sort((a, b) => a.obra.localeCompare(b.obra)),
+             pagos:Object.entries(pagos).map(([de, importe]) => ({ de, importe })).sort((a, b) => a.de.localeCompare(b.de)) };
   }
 
   // ── Leer el Excel que se sube ─────────────────────────

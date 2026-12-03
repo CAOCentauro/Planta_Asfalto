@@ -1519,7 +1519,7 @@ const Cobr = (() => {
         ${movs.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="rt cb-oc">Cargo</th><th class="rt cb-oc">Abono</th><th class="rt">Saldo</th></tr></thead><tbody>
           ${movs.map(m => `<tr><td style="vertical-align:top">${fechaCorta(m.fecha)}${m.fecha.slice(0, 4) !== hoy().slice(0, 4) ? ' ' + m.fecha.slice(0, 4) : ''}</td>
             <td class="cb-con">${m.tipo === 'cargo' ? `Conciliación ${m.g.conc?.n ?? ''} · ${esc(m.g.conc?.obra || '')}`
-              : `Pago <b>${esc(m.p.id_pago)}</b> · ${esc(m.p.forma)}${m.p.referencia ? ' · ' + esc(m.p.referencia) : ''}${m.p.notas ? `<br><small style="color:var(--muted)">${esc(m.p.notas)}</small>` : ''}`}
+              : `Pago <b>${esc(m.p.id_pago)}</b> · ${esc(m.p.forma)}${m.p.referencia ? ' · ' + esc(m.p.referencia) : ''}${m.p.iva ? ` · llegó ${$$(m.p.monto_recibido)} con IVA` : ''}${m.p.general ? ' · capturado en el Reporte general' : ''}${m.p.notas ? `<br><small style="color:var(--muted)">${esc(m.p.notas)}</small>` : ''}`}
               <div class="cb-cel">${m.cargo ? 'Cargo ' + $$(m.cargo) : 'Abono ' + $$(m.abono)}</div>
               ${m.tipo === 'pago' ? `<div class="cb-acc">${pagoHtml(m.p)}</div>` : ''}</td>
             <td class="rt cb-oc" style="vertical-align:top">${m.cargo ? $$(m.cargo) : ''}</td><td class="rt cb-oc" style="vertical-align:top">${m.abono ? $$(m.abono) : ''}</td>
@@ -1532,6 +1532,8 @@ const Cobr = (() => {
   }
 
   // ── Registrar pago ──
+  // Lo que cuenta para el saldo: si el pago trae IVA, monto / (1 + %), porque las conciliaciones van sin IVA
+  const sinIva = d => d.iva ? Math.round(d.monto / (1 + d.iva_pct / 100) * 100) / 100 : d.monto;
   function pago() {
     const k = sel, nombre = nombreDe(k), c = cuentas().find(x => x.cliente === k);
     const ov = document.createElement('div');
@@ -1540,6 +1542,7 @@ const Cobr = (() => {
       <div class="ed-g">
         <label>Fecha del pago<input class="ci" type="date" data-k="fecha" value="${hoy()}" max="${hoy()}"></label>
         <label>Monto ($)<input class="ci" data-k="monto" inputmode="decimal" placeholder="Ej. 50000"></label>
+        <label>¿El monto incluye IVA?<select class="ci" data-k="iva"><option value="">No, es sin IVA</option><option value="16">Sí, con IVA 16%</option><option value="8">Sí, con IVA 8%</option></select></label>
         <label>Forma de pago<select class="ci" data-k="forma">${(D.formas || []).map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
         <label>Referencia / folio<input class="ci" data-k="referencia" maxlength="80" placeholder="opcional"></label>
         <label class="w2">¿A qué conciliación se aplica?<select class="ci" data-k="aplicado"><option value="">Automático (la más antigua primero)</option>
@@ -1552,16 +1555,16 @@ const Cobr = (() => {
     const v = kk => ov.querySelector(`[data-k="${kk}"]`);
     const monto = () => { const s = v('monto').value.replace(/[\s$,]/g, ''); const x = parseFloat(s); return isFinite(x) ? Math.round(x * 100) / 100 : 0; };
     const datos = () => ({ id:'pv-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), fecha:v('fecha').value, cliente:nombre, monto:monto(),
-      forma:v('forma').value, referencia:v('referencia').value.trim(), aplicado_a:v('aplicado').value, notas:v('notas').value.trim(),
+      iva:!!v('iva').value, iva_pct:Number(v('iva').value) || 0, forma:v('forma').value, referencia:v('referencia').value.trim(), aplicado_a:v('aplicado').value, notas:v('notas').value.trim(),
       obra:v('aplicado').value ? v('aplicado').value.split('|').slice(1).join('|') : '' });
     function previa() {
       const d = datos(), el = ov.querySelector('.cb-prev');
       if (!(d.monto > 0)) { el.textContent = 'Escribe el monto.'; return; }
-      const cc = cuentas([{ ...d, id_pago:'~NUEVO', estado:'VIGENTE' }]).find(x => x.cliente === k), nuevo = cc.pagos.find(x => x.id_pago === '~NUEVO');
+      const cc = cuentas([{ ...d, monto:sinIva(d), id_pago:'~NUEVO', estado:'VIGENTE' }]).find(x => x.cliente === k), nuevo = cc.pagos.find(x => x.id_pago === '~NUEVO');
       const lineas = nuevo.aplicaciones.map(a => { const g = cc.cargos.find(x => x.id_prod === a.id_prod);
         return `• Conciliación ${g.conc?.n} · ${esc(g.conc?.obra || '')}: ${$$(a.monto)} → ${g.pendiente <= Cobranza.TOL ? '<b>queda pagada</b>' : `faltan ${$$(g.pendiente)}`}`; });
       if (nuevo.resto > 0.005) lineas.push(`• ${$$(nuevo.resto)} quedan como saldo a favor`);
-      el.innerHTML = `Con este pago ${cc.saldo < -Cobranza.TOL ? `queda con <b>${$$(-cc.saldo)}</b> a favor` : cc.saldo <= Cobranza.TOL ? 'queda <b>al corriente</b>' : `queda debiendo <b>${$$(cc.saldo)}</b>`}.<br>${lineas.join('<br>')}`;
+      el.innerHTML = `${d.iva ? `Para el saldo cuenta <b>${$$(sinIva(d))}</b> (sin IVA), porque las conciliaciones van sin IVA.<br>` : ''}Con este pago ${cc.saldo < -Cobranza.TOL ? `queda con <b>${$$(-cc.saldo)}</b> a favor` : cc.saldo <= Cobranza.TOL ? 'queda <b>al corriente</b>' : `queda debiendo <b>${$$(cc.saldo)}</b>`}.<br>${lineas.join('<br>')}`;
     }
     const cerrar = () => { ov.remove(); removeEventListener('keydown', tecla, true); };
     const tecla = e => { if (e.key === 'Escape' && document.querySelectorAll('.dlg').length === 1) { e.preventDefault(); cerrar(); } };
@@ -1573,7 +1576,7 @@ const Cobr = (() => {
       if (!(d.monto > 0)) return alert('Escribe el monto.');
       if (!d.fecha) return alert('Pon la fecha del pago.');
       if (d.fecha > hoy()) return alert('La fecha es de un día que todavía no pasa.');
-      if (!(await preguntar(`Pago de ${nombre}\n${$$(d.monto)} · ${d.forma}${d.referencia ? ' · ' + d.referencia : ''}\n${fechaLarga(d.fecha)}${files.length ? `\n${files.length} comprobante${files.length > 1 ? 's' : ''}` : ''}\n\n¿Guardar?`, 'Sí, guardar'))) return;
+      if (!(await preguntar(`Pago de ${nombre}\n${$$(d.monto)}${d.iva ? ` con IVA ${d.iva_pct}% (cuenta ${$$(sinIva(d))})` : ''} · ${d.forma}${d.referencia ? ' · ' + d.referencia : ''}\n${fechaLarga(d.fecha)}${files.length ? `\n${files.length} comprobante${files.length > 1 ? 's' : ''}` : ''}\n\n¿Guardar?`, 'Sí, guardar'))) return;
       ov.querySelectorAll('button').forEach(x => x.disabled = true);
       b.textContent = 'Guardando…'; bar(true);
       try {

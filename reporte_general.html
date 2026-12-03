@@ -438,9 +438,10 @@ function pintarClientes() {
         <td><button class="btn sm" data-editar="${esc(c.id)}">Editar</button></td></tr>`).join('')
       : '<tr><td colspan="6" class="hint">Todavía no hay clientes.</td></tr>') + '</tbody>';
   const s = RG.sinLigar(D);
-  $('#k-sin-card').style.display = s.planta.length || s.viajes.length ? '' : 'none';
+  $('#k-sin-card').style.display = s.planta.length || s.viajes.length || s.pagos.length ? '' : 'none';
   $('#k-sin').innerHTML = (s.planta.length ? `<div class="sec">Planta</div>` + s.planta.map(p => `<div>${esc(p.cliente)} · ${money(p.importe)}</div>`).join('') : '')
-    + (s.viajes.length ? `<div class="sec">Viajes (conciliaciones)</div>` + s.viajes.map(v => `<div>${esc(v.obra)} <small style="color:var(--muted)">${esc(v.cliente)}</small> · ${money(v.importe)}</div>`).join('') : '');
+    + (s.viajes.length ? `<div class="sec">Viajes (conciliaciones)</div>` + s.viajes.map(v => `<div>${esc(v.obra)} <small style="color:var(--muted)">${esc(v.cliente)}</small> · ${money(v.importe)}</div>`).join('') : '')
+    + (s.pagos.length ? `<div class="sec">Pagos capturados en Planta o Viajes</div>` + s.pagos.map(v => `<div>${esc(v.de)} · ${money(v.importe)} pagado</div>`).join('') : '');
 }
 function editarCliente(id) {
   EDIT = id || null;
