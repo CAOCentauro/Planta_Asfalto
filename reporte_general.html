@@ -517,7 +517,7 @@ function prepararSubida(archivo, hojas) {
   const usar = new Set(hojas.filter(h => h.tipo === 'plantilla' || (h.tipo === 'reporte' && !/ORIGINAL/i.test(h.nombre))).map(h => h.nombre));
   SUB = { archivo, hojas, usar, plantilla:!!plantilla };
   $('#s-hojas').innerHTML = plantilla ? '<div class="hint">Plantilla: se toman las hojas MOVIMIENTOS y CLIENTES.</div>'
-    : `<label>Hojas que se suben</label><div class="chk">${hojas.map(h => `<label><input type="checkbox" data-hoja="${esc(h.nombre)}"${usar.has(h.nombre) ? ' checked' : ''}> ${esc(h.nombre)}${h.vencida ? ' <small>(cartera vencida)</small>' : ''}</label>`).join('')}</div>
+    : `<label>Hojas que se toman</label><div class="chk">${hojas.map(h => `<label><input type="checkbox" data-hoja="${esc(h.nombre)}"${usar.has(h.nombre) ? ' checked' : ''}> ${esc(h.nombre)}${h.vencida ? ' <small>(cartera vencida)</small>' : ''}</label>`).join('')}</div>
       <div class="hint">Si un cliente está en dos hojas se tomaría dos veces: deja solo las que van.</div>`;
   if (plantilla) armarSubida(); else armarRevision();
 }
@@ -534,7 +534,7 @@ function armarRevision() {
   $('#s-rev').style.display = '';
   $('#s-rev-b').disabled = !r.renglones;
   $('#s-rev-res').innerHTML = r.renglones ? `Este es el Excel del reporte general: no se sube directo. Bájalo convertido a la plantilla, revisa lo marcado en amarillo y sube ese archivo.<br>
-    <b>${r.renglones}</b> renglones de <b>${r.clientes.length}</b> clientes · <b>${r.porRevisar}</b> por revisar · <b>${r.sinFecha}</b> sin fecha${noCuadra ? ` · <b>${noCuadra}</b> no cuadran` : ''}`
+    <b>${r.renglones}</b> renglones de <b>${r.clientes.length}</b> cliente${r.clientes.length === 1 ? '' : 's'} · <b>${r.porRevisar}</b> por revisar · <b>${r.sinFecha}</b> sin fecha${noCuadra ? ` · <b>${noCuadra}</b> no cuadran` : ''}`
     : 'No se encontraron renglones en las hojas elegidas.';
 }
 async function bajarRevision() {
