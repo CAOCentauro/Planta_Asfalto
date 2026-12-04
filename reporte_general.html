@@ -74,6 +74,8 @@ tfoot td{font-weight:700;border-bottom:none}
 .tag.err{background:var(--err-bg);color:var(--err);border-color:transparent}
 .anul{opacity:.5;text-decoration:line-through}
 .chk{display:flex;flex-wrap:wrap;gap:6px 14px;max-height:180px;overflow:auto;padding:6px;border:1px solid var(--bd);border-radius:8px;background:var(--in)}
+#m-excel{justify-content:flex-end;margin-top:8px}
+.mx{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:240px}
 .chk label{display:flex;gap:6px;align-items:center;color:var(--text);font-size:14px;margin:0}
 .tipo{display:flex;gap:6px}
 .tipo label{flex:1;margin:0}
@@ -96,7 +98,13 @@ tfoot td{font-weight:700;border-bottom:none}
   <div><h1>Reporte general</h1><small id="h-op">—</small></div>
   <div class="fila-b">
     <button class="btn sm" id="b-recargar" onclick="recargar()">Actualizar</button>
-    <button class="btn sm p" id="b-excel" onclick="bajarExcel()">Descargar Excel</button>
+    <button class="btn sm p" id="b-excel" onclick="menuExcel()">Descargar Excel</button>
+  </div>
+</div>
+<div class="in" id="m-excel" style="display:none">
+  <div class="mx"><b>¿Qué lleva el Excel?</b>
+    <div class="chk" id="m-excel-neg"></div>
+    <div class="fila-b"><button class="btn sm p" id="m-excel-b" onclick="bajarExcel()">Descargar</button><button class="btn sm" onclick="menuExcel(false)">Cancelar</button></div>
   </div>
 </div></header>
 
@@ -163,8 +171,8 @@ tfoot td{font-weight:700;border-bottom:none}
           <div class="hint">Si no se sabe, déjalo en automático: se paga primero lo más antiguo.</div></div>
         <div class="f" id="c-tons-w"><label>Toneladas pagadas sin reporte de producción (opcional)</label><input id="c-tons" inputmode="decimal" placeholder="Ej. 400">
           <div class="hint">Solo si pagaron toneladas que todavía no tienen su reporte de producción. Se liga después en Pagos de clientes.</div></div>
-        <div class="f"><label>Comprobante (foto o PDF, opcional)</label><input type="file" id="c-comp" multiple></div>
       </div>
+      <div class="f" id="c-comp-w"><label>Comprobante (foto o PDF, opcional)</label><input type="file" id="c-comp" multiple></div>
       <div class="f"><label>Notas</label><textarea id="c-notas" placeholder="opcional"></textarea></div>
       <div id="c-prev" class="res warn" style="display:none"></div>
       <div class="fila-b" style="margin-top:12px"><button class="btn p" id="c-guardar" onclick="guardarMov()">Guardar</button>
@@ -182,13 +190,14 @@ tfoot td{font-weight:700;border-bottom:none}
       </div>
       <div class="g3 f">
         <div><label>Grupo (opcional)</label><input id="k-grupo" list="dl-grupos" autocapitalize="characters" placeholder="Ej. PUEBLA">
-          <div class="hint">Para juntar cuentas: un sindicato, o dos obras del mismo cliente.</div></div>
-        <div><label>Producciones de planta</label><select id="k-planta"></select>
+          <div class="hint">Para juntar cuentas: Manzanillo, Puebla o Colima (COCOIN), o dos obras del mismo cliente.</div></div>
+        <div id="k-planta-w"><label>Producciones de planta</label><select id="k-planta"></select>
           <div class="hint">Sus producciones se suman solas como cargos.</div></div>
         <div><label>Lo del sistema cuenta desde</label><input type="date" id="k-inicio">
           <div class="hint">Vacío = todo. Úsalo si lo anterior ya se subió del Excel.</div></div>
       </div>
-      <div class="f"><label>Obras de viajes (sus conciliaciones se suman solas como cargos)</label><div class="chk" id="k-obras"></div></div>
+      <div class="f" id="k-obras-w"><label>Obras de viajes (sus conciliaciones se suman solas como cargos)</label><div class="chk" id="k-obras"></div></div>
+      <div class="f hint" id="k-sin-liga" style="display:none">No toma nada de la planta ni de viajes: solo los cargos y pagos que se capturen aquí.</div>
       <div class="g3 f">
         <div><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="k-vencida"> Cartera vencida</label></div>
         <div><label>Estado</label><select id="k-estado"><option value="ACTIVO">Activo</option><option value="BAJA">Dado de baja</option></select></div>
@@ -234,6 +243,7 @@ tfoot td{font-weight:700;border-bottom:none}
 </main>
 
 <div class="msg" id="msg"></div>
+<input type="file" id="comp-despues" multiple hidden>
 <datalist id="dl-grupos"></datalist>
 
 <script src="sesion.js"></script>
@@ -333,11 +343,12 @@ function htmlDetalle(c) {
       <td>${fCorta(l.fecha)}</td>
       <td>${esc(l.concepto)}${l.auto ? '<span class="tag ok">del sistema</span>' : ''}${l.lote ? '<span class="tag">del Excel</span>' : ''}
         ${l.iva ? `<div class="hint">${l.tipo === 'PAGO' ? 'Pagó' : 'Importe'} ${money(l.monto)} con IVA (${fmt(l.iva_pct)}%); cuenta ${money(l.cuenta)}</div>` : ''}
-        ${l.notas ? `<div class="hint">${esc(l.notas)}</div>` : ''}${l.forma ? `<div class="hint">${esc(l.forma)}</div>` : ''}</td>
+        ${l.notas ? `<div class="hint">${esc(l.notas)}</div>` : ''}${l.forma ? `<div class="hint">${esc(l.forma)}</div>` : ''}
+        ${(l.comprobantes || []).map((x, i) => `<button class="btn sm" data-vercomp="${esc(l.id)}" data-i="${i}" title="${esc(x.nombre || '')}">Ver comprobante${l.comprobantes.length > 1 ? ' ' + (i + 1) : ''}</button>`).join(' ')}</td>
       <td>${esc(l.referencia || '')}</td>
       <td class="n">${l.tipo === 'PAGO' ? money(l.cuenta) : ''}</td>
       <td class="n">${l.tipo === 'CARGO' ? money(l.cuenta) : ''}</td>
-      <td>${l.auto ? '' : `<button class="btn sm" data-edmov="${esc(l.id)}">Editar</button> <button class="btn sm" data-anular="${esc(l.id)}" title="Anular">Anular</button>`}</td></tr>`).join('')}
+      <td>${l.auto ? '' : `<button class="btn sm" data-edmov="${esc(l.id)}">Editar</button> <button class="btn sm" data-anular="${esc(l.id)}" title="Anular">Anular</button>${l.tipo === 'PAGO' ? ` <button class="btn sm" data-addcomp="${esc(l.id)}">+ Comprobante</button>` : ''}`}</td></tr>`).join('')}
     </tbody><tfoot><tr><td colspan="3">Totales · saldo ${money(c.saldo)}</td><td class="n">${money(c.pagos)}</td><td class="n">${money(c.cargos)}</td><td></td></tr></tfoot></table></div>
     <div class="fila-b" style="margin-top:8px"><button class="btn sm" data-capturar="${esc(c.id)}">Capturar para este cliente</button>
       <button class="btn sm" data-editar="${esc(c.id)}">Editar cliente</button></div>`;
@@ -351,11 +362,24 @@ document.addEventListener('toggle', e => {
 document.addEventListener('click', async e => {
   const an = e.target.closest('[data-anular]'), cap = e.target.closest('[data-capturar]'), ed = e.target.closest('[data-editar]');
   const lo = e.target.closest('[data-deshacer]'), em = e.target.closest('[data-edmov]');
+  const vc = e.target.closest('[data-vercomp]'), ac = e.target.closest('[data-addcomp]');
+  if (vc) { const m = D.movs.find(x => x.id === vc.dataset.vercomp); if (m) Comprobantes.ver(apiLargo, 'rg_comprobante_ver', m.id, m.comprobantes[Number(vc.dataset.i)]); return; }
+  if (ac) { COMP_DE = ac.dataset.addcomp; $('#comp-despues').value = ''; return $('#comp-despues').click(); }
   if (em) return editarMov(em.dataset.edmov);
   if (an) return anular(an.dataset.anular);
   if (cap) { limpiarMov(); $('input[name=area][value=""]').checked = true; pintarArea(); $('#c-cli').value = cap.dataset.capturar; pintarPrevMov(); return vista('capturar'); }
   if (ed) { editarCliente(ed.dataset.editar); return vista('clientes'); }
   if (lo) return deshacer(lo.dataset.deshacer);
+});
+// "+ Comprobante" en un pago ya guardado
+let COMP_DE = null;
+$('#comp-despues').addEventListener('change', async e => {
+  const files = [...e.target.files], id = COMP_DE; if (!files.length || !id) return;
+  aviso('Subiendo comprobante…', 'ok', 60000);
+  const s = await Comprobantes.subir(apiLargo, 'rg_comprobante', id, files);
+  aviso(s.errores.length ? 'No se pudo subir: ' + esc(s.errores.join('; ')) : `${s.subidos === 1 ? 'Comprobante agregado' : s.subidos + ' comprobantes agregados'} a <b>${esc(id)}</b>.`,
+    s.errores.length ? 'err' : 'ok', 6000);
+  if (s.subidos) await cargar();
 });
 async function anular(id) {
   const m = D.movs.find(x => x.id === id);
@@ -389,13 +413,13 @@ function cliRGDe(area, nombre, aplicado) {
 }
 function pintarArea() {
   const area = areaMov(), pago = tipoMov() === 'PAGO', ext = !!area;
-  $('#c-area-w').style.display = pago ? '' : 'none';
+  $('#c-area-w').style.display = $('#c-comp-w').style.display = pago ? '' : 'none';
   $('#c-cli-w').style.display = ext ? 'none' : '';
   $('#c-ext-w').style.display = $('#c-extra').style.display = ext ? '' : 'none';
   $('#c-con-w').style.display = ext ? 'none' : '';
   $('#c-tons-w').style.display = area === 'planta' ? '' : 'none';
   $('#c-area-h').textContent = area === 'planta' ? 'Se guarda igual que en Pagos de clientes de la planta y sale ahí.'
-    : area === 'viajes' ? 'Se guarda igual que en Viajes › Cobranza y sale ahí.' : 'Para sindicatos, COCOIN y demás: va al cliente del reporte que elijas.';
+    : area === 'viajes' ? 'Se guarda igual que en Viajes › Cobranza y sale ahí.' : 'Para COCOIN y demás: va al cliente del reporte que elijas.';
   if (!ext) return;
   $('#c-ext-l').textContent = area === 'planta' ? 'Cliente (como sale en las producciones)' : 'Cliente (como sale en las conciliaciones)';
   const v = $('#c-ext').value, ns = nombresArea(area);
@@ -548,7 +572,7 @@ async function guardarEdicion() {
   // Lo de antes en la misma forma que lo nuevo (IVA SI/NO, fecha yyyy-mm-dd, toneladas vacías si no hay)
   const e = EDIT_MOV, conIva = e.iva === true || e.iva === 'SI';
   const o = { ...e, fecha:String(e.fecha).slice(0, 10), iva:conIva ? 'SI' : 'NO', iva_pct:conIva ? Number(e.iva_pct) || 16 : 0, tons_sin_prod:Number(e.tons_sin_prod) || '' };
-  const m = recolectarMov(), files = o.area ? [...$('#c-comp').files] : [], err = [];
+  const m = recolectarMov(), files = o.tipo === 'PAGO' ? [...$('#c-comp').files] : [], err = [];
   if (o.area ? !m.cliente : !m.cliente_id) err.push('Elige el cliente');
   if (!(m.monto > 0)) err.push('Falta el monto');
   if (!m.fecha) err.push('Falta la fecha'); else if (m.fecha > hoy()) err.push('La fecha es de un día que todavía no pasa');
@@ -605,8 +629,14 @@ async function guardarMov() {
   if (!confirm(`¿Guardar este ${m.tipo === 'PAGO' ? 'pago' : 'cargo'}?\n\n${c.nombre}\n${money(m.monto)}${m.iva ? ` con IVA (${fmt(m.iva_pct)}%) → cuenta ${money(cu)}` : ''}\n${fCorta(m.fecha)}${m.concepto ? '\n' + m.concepto : ''}`)) return;
   const b = $('#c-guardar'); b.disabled = true; b.textContent = 'Guardando…';
   try {
-    const j = await api({ action:'rg_mov', mov:m });
-    aviso(`Guardado como <b>${esc(j.id)}</b>`, 'ok', 5000);
+    const j = await api({ action:'rg_mov', mov:m }), files = m.tipo === 'PAGO' ? [...$('#c-comp').files] : [];
+    let msg = `Guardado como <b>${esc(j.id)}</b>.`;
+    if (files.length) {
+      const s = await Comprobantes.subir(apiLargo, 'rg_comprobante', j.id, files, (i, n) => b.textContent = `Subiendo comprobante ${i} de ${n}…`);
+      msg += s.errores.length ? ` No se pudo subir: ${esc(s.errores.join('; '))}. Agrégalo en Clientes con "+ Comprobante".`
+        : ` ${s.subidos === 1 ? 'Comprobante guardado' : s.subidos + ' comprobantes guardados'}.`;
+    }
+    aviso(msg, 'ok', 6000);
     await cargar();
     const cli = m.cliente_id; limpiarMov(); $('#c-cli').value = cli; pintarPrevMov();
   } catch(e) { aviso('No se pudo guardar: ' + esc(e.message) + '<br>No se borró nada; vuelve a intentar.', 'err', 8000); }
@@ -616,7 +646,9 @@ async function guardarMov() {
 // ── Clientes ──
 let EDIT = null;
 function pintarClientes() {
+  const vn = $('#k-neg').value;
   $('#k-neg').innerHTML = RG.ORDEN.map(k => `<option value="${k}">${esc(RG.NEG[k])}</option>`).join('');
+  if (vn) $('#k-neg').value = vn;
   const grupos = [...new Set(['PUEBLA', 'MANZANILLO', 'COLIMA', ...D.clientes.map(c => c.grupo).filter(Boolean)])].sort();
   $('#dl-grupos').innerHTML = grupos.map(g => `<option value="${esc(g)}">`).join('');
   const usadosP = new Set(D.clientes.filter(c => c.estado !== 'BAJA' && c.id !== EDIT).map(c => c.nombre_planta).filter(Boolean));
@@ -645,6 +677,7 @@ function pintarClientes() {
   $('#k-sin').innerHTML = (s.planta.length ? `<div class="sec">Planta</div>` + s.planta.map(p => `<div>${esc(p.cliente)} · ${money(p.importe)}</div>`).join('') : '')
     + (s.viajes.length ? `<div class="sec">Viajes (conciliaciones)</div>` + s.viajes.map(v => `<div>${esc(v.obra)} <small style="color:var(--muted)">${esc(v.cliente)}</small> · ${money(v.importe)}</div>`).join('') : '')
     + (s.pagos.length ? `<div class="sec">Pagos capturados en Planta o Viajes</div>` + s.pagos.map(v => `<div>${esc(v.de)} · ${money(v.importe)} pagado</div>`).join('') : '');
+  pintarLigas();
 }
 function editarCliente(id) {
   EDIT = id || null;
@@ -658,8 +691,18 @@ function editarCliente(id) {
   $('#k-planta').value = c ? c.nombre_planta : '';
   const obras = new Set(c ? (c.obras || []).map(RG.clave) : []);
   document.querySelectorAll('#k-obras input').forEach(i => i.checked = obras.has(RG.clave(i.value)));
+  pintarLigas();
   window.scrollTo(0, 0);
 }
+// COCOIN y Otros solo llevan cargos y pagos a mano: sin ligas a la planta ni a viajes (salvo que ya tenga alguna)
+function pintarLigas() {
+  const neg = $('#k-neg').value, ya = $('#k-planta').value || document.querySelector('#k-obras input:checked');
+  const p = neg === 'planta' || neg === 'viajes' || !!ya;
+  $('#k-planta-w').style.visibility = p ? '' : 'hidden';
+  $('#k-obras-w').style.display = p ? '' : 'none';
+  $('#k-sin-liga').style.display = p ? 'none' : '';
+}
+$('#k-neg').addEventListener('change', pintarLigas);
 async function guardarCliente() {
   const c = { id:EDIT || '', nombre:$('#k-nombre').value.trim(), negocio:$('#k-neg').value, grupo:$('#k-grupo').value.trim(),
     nombre_planta:$('#k-planta').value, obras:[...document.querySelectorAll('#k-obras input:checked')].map(i => i.value),
@@ -864,9 +907,26 @@ async function descargar(libro, nombre) {
   a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+// Menú chiquito: qué negocios lleva el Excel (los que tienen clientes, todos palomeados de entrada)
+function menuExcel(abrir) {
+  const m = $('#m-excel'), on = abrir === undefined ? m.style.display === 'none' : abrir;
+  m.style.display = on ? '' : 'none';
+  if (!on) return;
+  const hay = RG.ORDEN.filter(k => activos().some(c => c.negocio === k));
+  $('#m-excel-neg').innerHTML = hay.length ? hay.map(k => `<label><input type="checkbox" value="${k}" checked> ${esc(RG.NEG[k])}</label>`).join('')
+    : '<span class="hint">Todavía no hay clientes.</span>';
+}
 async function bajarExcel() {
-  const b = $('#b-excel'); b.disabled = true;
-  try { await descargar(await libroDe(X => RG.libroExcel(X, R)), `REPORTE GENERAL al ${R.corte}.xlsx`); }
+  const neg = [...document.querySelectorAll('#m-excel-neg input:checked')].map(i => i.value);
+  if (!neg.length) return aviso('Palomea al menos uno', 'err');
+  const todos = RG.ORDEN.filter(k => activos().some(c => c.negocio === k)).every(k => neg.includes(k));
+  const res = todos ? R : RG.calcular({ ...D, clientes:D.clientes.filter(c => neg.includes(c.negocio)) }, R.corte);
+  const b = $('#m-excel-b'); b.disabled = true;
+  try {
+    await descargar(await libroDe(X => RG.libroExcel(X, res, neg)),
+      `REPORTE GENERAL${todos ? '' : ' (' + neg.map(k => RG.NEG[k]).join(', ') + ')'} al ${R.corte}.xlsx`);
+    menuExcel(false);
+  }
   catch(e) { aviso('No se pudo armar el Excel: ' + esc(e.message), 'err', 8000); }
   finally { b.disabled = false; }
 }
@@ -888,7 +948,7 @@ Sesion.requerir('reporte_general').then(async s => {
   $('#corte').value = hoy();
   document.querySelectorAll('input[name=tipo]').forEach(i => i.addEventListener('change', pintarPrevMov));
   try { await cargar(); } catch(e) { aviso('No se pudieron cargar los datos: ' + esc(e.message), 'err', 10000); }
-  $('#c-comp').accept = Comprobantes.ACEPTA;
+  $('#c-comp').accept = $('#comp-despues').accept = Comprobantes.ACEPTA;
   limpiarMov(); pintarArea(); editarCliente(null);
 }).catch(e => aviso('No se pudo revisar la sesión: ' + esc(e.message), 'err', 10000));
 </script>

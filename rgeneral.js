@@ -8,7 +8,7 @@
  *   Un monto que incluye IVA (pago con factura) cuenta monto / (1 + %IVA): 200,000 al 16% → 172,413.79.
  */
 const RG = (() => {
-  const NEG = { planta:'Planta', sindicatos:'Sindicatos', viajes:'Viajes locales', otros:'Otros' };
+  const NEG = { planta:'Planta', sindicatos:'COCOIN', viajes:'Viajes locales', otros:'Otros' };
   const ORDEN = ['planta', 'sindicatos', 'viajes', 'otros'];
   const TOL = 0.5;
   const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -133,7 +133,7 @@ const RG = (() => {
     const nuevo = (nombre, i) => {
       nombre = txt(nombre).replace(/\s+/g, ' ').toUpperCase();
       const neg = negocioDe(seccion), sec = clave(seccion);
-      cli = { nombre, negocio:neg, grupo:/^(PLANTA|LOCALES?|SINDICATOS?|OTROS|VIAJES( LOCALES)?|REPORTE GENERAL|CARTERA VENCIDA)$/.test(sec) ? '' : sec, vencida, movs:[], fila:i + 1 };
+      cli = { nombre, negocio:neg, grupo:/^(PLANTA|LOCALES?|SINDICATOS?|COCOIN|OTROS|VIAJES( LOCALES)?|REPORTE GENERAL|CARTERA VENCIDA)$/.test(sec) ? '' : sec, vencida, movs:[], fila:i + 1 };
       clientes.push(cli);
       return cli;
     };
@@ -433,20 +433,22 @@ const RG = (() => {
     return ws;
   }
 
-  function libroExcel(ExcelJS, res) {
+  // incluir: los negocios que van (las casillas de "Descargar Excel"); sin él, todos. res ya viene calculado solo con esos.
+  function libroExcel(ExcelJS, res, incluir) {
     const libro = new ExcelJS.Workbook();
     libro.calcProperties.fullCalcOnLoad = true;          // que Excel recalcule las sumas al abrir
-    const bloques = ORDEN.map(k => ({ seccion:NEG[k], clientes:res.negocios[k].clientes }));
+    const negs = ORDEN.filter(k => !incluir || incluir.includes(k));
+    const bloques = negs.map(k => ({ seccion:NEG[k], clientes:res.negocios[k].clientes }));
     hojaCuentas(libro, 'REPORTE GENERAL', res.corte, bloques, 'TOTAL GENERAL (SIN CARTERA VENCIDA)');
     if (res.vencida.clientes.length)
-      hojaCuentas(libro, 'CARTERA VENCIDA', res.corte, ORDEN.map(k => ({ seccion:NEG[k], clientes:res.vencida.clientes.filter(c => c.negocio === k) })), 'TOTAL CARTERA VENCIDA');
+      hojaCuentas(libro, 'CARTERA VENCIDA', res.corte, negs.map(k => ({ seccion:NEG[k], clientes:res.vencida.clientes.filter(c => c.negocio === k) })), 'TOTAL CARTERA VENCIDA');
     // Resumen por negocio y grupo
     const ws = libro.addWorksheet('RESUMEN');
     ws.columns = [{ width:36 }, { width:18 }, { width:18 }, { width:18 }];
     ws.addRow(['RESUMEN AL ' + fCorta(res.corte).toUpperCase()]).font = { bold:true, size:13 };
     ws.addRow([]);
     ws.addRow(['', 'CARGOS', 'PAGOS', 'SALDO']).font = { bold:true };
-    ORDEN.forEach(k => {
+    negs.forEach(k => {
       const n = res.negocios[k];
       if (!n.n) return;
       ws.addRow([n.nombre, n.cargos, n.pagos, n.saldo]).font = { bold:true };
@@ -480,7 +482,7 @@ const RG = (() => {
      'INCLUYE IVA: SI si el monto trae IVA (por ejemplo, un pago con factura). % IVA: 16, 8 u otro. El sistema cuenta el monto sin el IVA.',
      'Los cargos (conciliaciones, producciones) se escriben sin IVA, con INCLUYE IVA = NO.',
      'FORMA DE PAGO (solo en pagos): elige de la lista (Transferencia, Efectivo, Cheque, Depósito u Otro) o déjala vacía.',
-     'CLIENTES (opcional): NEGOCIO puede ser Planta, Viajes locales, Sindicatos u Otros. GRUPO: por ejemplo Puebla, Manzanillo o Colima.',
+     'CLIENTES (opcional): NEGOCIO puede ser Planta, Viajes locales, COCOIN u Otros. GRUPO: por ejemplo Puebla, Manzanillo o Colima (COCOIN).',
      'Si tienes el Excel del reporte general, súbelo y el sistema te lo regresa convertido a esta plantilla para revisar.'].forEach(t => wl.addRow([t]));
     return libro;
   }
