@@ -287,6 +287,9 @@ let cargadoEn = 0;
 
 const wById = id => W.find(w => w.id === id);
 const activos = () => W.filter(w => w.activo);
+// ¿Esa semana era de la nómina? Los activos siempre; los dados de baja, en las semanas antes de su baja
+const enNomina = (w, lun) => w.activo || !!(w.baja && lun < w.baja);
+const ultSueldo = w => w.hist.filter(h => h.salario > 0).pop() || w.hist[0] || { salario: 0, dias: 6 };
 const tarifa = (w, lun) => { let t = w.hist[0] || { salario:0, dias:6 }; for (const h of w.hist) if (h.desde <= lun) t = h; return t; };
 
 const TIPOS = {
@@ -321,6 +324,9 @@ async function cargar() {
       .map(s => ({ desde: lunes(deIso(s.desde)), salario: Number(s.salario), dias: Number(s.dias) }))
       .sort((a, b) => a.desde - b.desde),
   })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  // Baja: desde el lunes de su registro de sueldo en $0 ya no gana (la semana anterior fue la última que trabajó).
+  // Las bajas de antes de esto no tienen fecha (baja = null).
+  W.forEach(w => { const u = w.hist[w.hist.length - 1]; w.baja = !w.activo && u && !(u.salario > 0) ? u.desde : null; });
   MOV = j.movimientos.map(movDeServidor);
   LUGARES = j.lugares;
   FORMAS = j.formas || FORMAS;
@@ -434,12 +440,15 @@ function calcCurso(w) {
   </div>
   <div class="hint" style="margin-top:6px">El pago del sábado ${fCorta(addDays(lun, DIA_PAGO - 1))} se calcula a partir del viernes, cuando ya se saben las faltas de la semana.</div>`;
 }
+// Debajo del nombre de un dado de baja: desde cuándo ya no trabaja
+const txtBaja = (w, c) => [w.baja ? `última semana que trabajó: ${wkLabel(addDays(w.baja, -7))}` : 'dado de baja',
+  c && c.prestado ? 'préstamos ' + money(c.prestado) : '', c && c.pagadoNom ? 'pagado ' + money(c.pagadoNom) : ''].filter(Boolean).join(' · ');
 // Calcula algo como si el movimiento ya estuviera guardado (para "Así queda")
 function conTemporal(m, fn) { MOV.push(m); try { return fn(); } finally { MOV.pop(); } }
 
 // ── Estado de la pantalla ────────────────────────────────────────────
 const S = { tab: 'registrar', buscar: '', lugar: 'Todos', sem: lunes(new Date()), estado: 'todos',
-            hTipo: 'todos', hPor: 'Todos', hAnul: false };
+            hTipo: 'todos', hPor: 'Todos', hAnul: false, verBajas: false };
 const formVacio = tipo => ({ tipo, clave: nuevaClave(), monto: '', motivo: '', nota: '', fecha: 'hoy', fechaOtra: '', forma: 'Efectivo',
                              falta: '0.5', faltaNum: 2, modo: 'falta', semanaDias: 'esta', diasExactos: null });
 let R = { wid: null, ...formVacio('prestamo') };
@@ -825,11 +834,12 @@ async function guardarPago() {
 // ════════════════════════════════════════════════════════════════════
 function vResumen() {
   const lun = S.sem, actual = mismoDia(lun, lunes(HOY)), cur = enCurso(lun);
-  // Activos, y los dados de baja que todavía tienen saldo.
+  // Los de la nómina esa semana; los dados de baja que todavía tienen saldo (o movimientos esa semana) van aparte.
   // v: lo que se usa para filtrar, ordenar y sumar (de lunes a jueves, solo lo que viene de semanas anteriores)
   const todas = W.filter(w => !w.alta || w.alta <= lun)
-    .map(w => { const c = semana(w, lun), s = saldoHasta(w, lun), v = cur ? netoCurso(w, lun) : s; return { w, c, s, v, e: estado(v) }; })
-    .filter(f => f.w.activo || Math.abs(f.s) > 0.5);
+    .map(w => { const c = semana(w, lun), s = saldoHasta(w, lun), v = cur ? netoCurso(w, lun) : s;
+                return { w, c, s, v, e: estado(v), baja: !enNomina(w, lun) }; })
+    .filter(f => !f.baja || Math.abs(f.s) > 0.5 || f.c.ms.length);
   const delLugar = todas.filter(f => S.lugar === 'Todos' || f.w.lugar === S.lugar);
   const vis = delLugar.filter(f => S.estado === 'todos' || f.e === S.estado);
   const sum = (arr, fn) => arr.reduce((a, f) => a + fn(f), 0);
@@ -872,17 +882,22 @@ function vResumen() {
     </div>`}
     <div class="chips">${chipsEstado.map(([k, l]) =>
       `<button class="chip ${S.estado === k ? 'on' : ''}" data-act="estado" data-v="${k}">${l} <small>${cnt(k)}</small></button>`).join('')}</div>
-    ${porLugar(vis.map(f => f.w)).map(g => {
-      const fs = vis.filter(f => f.w.lugar === g.l).sort((a, b) => b.v - a.v);
-      const tot = sum(fs, f => Math.max(0, f.v));
-      return `<div class="card">
-        <h2 style="display:flex;justify-content:space-between">${esc(g.l)}<span class="num" style="font-size:14px;color:var(--muted)">${cur && tot <= 0.5 ? '' : money(tot)}</span></h2>
-        <div class="lst">${fs.map(({ w, c, s }) => `<div><button class="rowb" data-act="detalle" data-id="${w.id}">
-          <span class="g"><b>${esc(w.nombre)}${w.activo ? '' : ' (baja)'}</b><small>${cur ? txtEstaSemana(c)
+    ${(() => {
+      const filaR = ({ w, c, s, baja }) => `<div><button class="rowb" data-act="detalle" data-id="${w.id}">
+          <span class="g"><b>${esc(w.nombre)}${w.activo ? '' : ' (baja)'}</b><small>${baja ? txtBaja(w, c)
+            : cur ? txtEstaSemana(c)
             : `${fdias(c.trabajados)}/${fdias(c.tf.dias)} días · ganó ${money(c.ganado)}${c.prestado ? ' · préstamos ' + money(c.prestado) : ''}`}</small></span>
-          <span class="r">${cur ? pillCurso(w) : pill(s, w, lun)}</span></button></div>`).join('')}</div>
-      </div>`;
-    }).join('') || '<div class="card hint">Nadie en este filtro.</div>'}
+          <span class="r">${cur ? pillCurso(w) : pill(s, w, lun)}</span></button></div>`;
+      const grupo = (titulo, fs, extra) => { const tot = sum(fs, f => Math.max(0, f.v)); return `<div class="card">
+        <h2 style="display:flex;justify-content:space-between">${titulo}<span class="num" style="font-size:14px;color:var(--muted)">${cur && tot <= 0.5 ? '' : money(tot)}</span></h2>
+        ${extra || ''}<div class="lst">${fs.sort((a, b) => b.v - a.v).map(filaR).join('')}</div>
+      </div>`; };
+      const nom = vis.filter(f => !f.baja), bajas = vis.filter(f => f.baja);
+      return (porLugar(nom.map(f => f.w)).map(g => grupo(esc(g.l), nom.filter(f => f.w.lugar === g.l))).join('')
+        + (bajas.length ? grupo('Dados de baja con saldo', bajas,
+            `<div class="hint" style="margin-bottom:6px">Ya no están en la nómina, pero todavía ${bajas.length === 1 ? 'tiene' : 'tienen'} algo pendiente. Salen aquí hasta quedar al corriente.</div>`) : ''))
+        || '<div class="card hint">Nadie en este filtro.</div>';
+    })()}
     <div class="hint" style="padding:0 4px">${cur ? 'De lunes a jueves solo se ve lo que viene de semanas anteriores y lo registrado esta semana; el pago se calcula a partir del viernes.'
       : 'El saldo junta todas las semanas: lo ganado menos lo que se le ha dado (préstamos y pagos).'}</div>`;
 }
@@ -896,9 +911,9 @@ function reporteNomina(lun) {
     .map(w => {
       const c = semana(w, lun), s = saldoHasta(w, lun);
       const ant = deAntes(w, lun);
-      return { w, c, s, ant };
+      return { w, c, s, ant, baja: !enNomina(w, lun) };
     })
-    .filter(f => f.w.activo || Math.abs(f.s) > 0.5);
+    .filter(f => !f.baja || Math.abs(f.s) > 0.5 || f.c.ms.length);
   const sum = (arr, fn) => arr.reduce((a, f) => a + fn(f), 0);
   const dia = d => DIAS[d.getDay()].slice(0, 3);
   const nDias = n => `${fdias(n)} día${n === 1 ? '' : 's'}`;
@@ -918,7 +933,7 @@ function reporteNomina(lun) {
     const { w, c, s } = f, falto = diasFalto(c), det = detalle(f);
     return `<tr>
       <td class="r">${i + 1}</td>
-      <td class="nm"><b>${esc(w.nombre)}</b>${w.activo ? '' : ' (baja)'}<small>${esc(w.puesto)}${det ? ' · ' + esc(det) : ''}</small></td>
+      <td class="nm"><b>${esc(w.nombre)}</b>${w.activo ? '' : ' (baja)'}<small>${f.baja ? esc(txtBaja(w)) : esc(w.puesto)}${det ? ' · ' + esc(det) : ''}</small></td>
       <td class="r">${money(c.tf.salario)}<small class="sub">${nDias(c.tf.dias)}</small></td>
       <td class="r">${falto > 0 ? `${nDias(falto)}<small class="sub">${money(falto * c.pd)}</small>`
                    : falto < 0 ? `${nDias(-falto)} extra<small class="sub">${money(-falto * c.pd)}</small>` : ''}</td>
@@ -937,9 +952,11 @@ function reporteNomina(lun) {
     <th class="r">Bonos</th><th class="r">Deducciones</th><th class="r">Préstamos</th>
     <th class="r pp-h${cur ? ' est' : ''}">${cur ? 'Estimado por pagar' : 'Falta por pagar'}</th><th>Forma</th><th class="esc">Anotaciones</th></tr>`;
   let n = 0;
-  const grupos = porLugar(filas.map(f => f.w)).map(g => {
-    const fs = filas.filter(f => f.w.lugar === g.l).sort((a, b) => a.w.nombre.localeCompare(b.w.nombre, 'es'));
-    return `<h2><span>${esc(g.l)}</span><span>${cur ? 'Estimado por pagar' : 'Falta por pagar'} ${(t => t > 0.5 ? `<span class="pp-v${cur ? ' est' : ''}">${money(t)}</span>` : money(t))(sum(fs, f => Math.max(0, f.s)))}</span></h2>
+  const nomina = filas.filter(f => !f.baja), bajas = filas.filter(f => f.baja);
+  const grupos = porLugar(nomina.map(f => f.w)).map(g => ({ l: esc(g.l), fs: nomina.filter(f => f.w.lugar === g.l) }))
+    .concat(bajas.length ? [{ l: 'Dados de baja con saldo', fs: bajas }] : []).map(g => {
+    const fs = g.fs.sort((a, b) => a.w.nombre.localeCompare(b.w.nombre, 'es'));
+    return `<h2><span>${g.l}</span><span>${cur ? 'Estimado por pagar' : 'Falta por pagar'} ${(t => t > 0.5 ? `<span class="pp-v${cur ? ' est' : ''}">${money(t)}</span>` : money(t))(sum(fs, f => Math.max(0, f.s)))}</span></h2>
       <table>${cols}<thead>${enc}</thead><tbody>${fs.map(f => fila(f, n++)).join('')}</tbody></table>`;
   }).join('');
   const porPagar = sum(filas, f => Math.max(0, f.s)), efectivo = sum(filas.filter(f => f.w.forma === 'Efectivo'), f => Math.max(0, f.s));
@@ -1067,16 +1084,28 @@ function vEquipo() {
     <span class="r"><small>${esc(w.forma)}</small></span></button></div>`; };
   const lista = W.filter(w => w.activo && (S.lugar === 'Todos' || w.lugar === S.lugar));
   const inact = W.filter(w => !w.activo);
+  const filaBaja = w => { const s = saldoHoy(w); return `<div><button class="rowb" data-act="editW" data-id="${w.id}" ${PUEDE_EQUIPO ? '' : 'disabled style="cursor:default"'}>
+    <span class="g"><b>${esc(w.nombre)}</b><small>${esc(w.puesto)} · ${esc(w.lugar)} · ${esc(txtBaja(w))}</small></span>
+    <span class="r">${Math.abs(s) > 0.5 ? pill(s, w) : ''}</span></button></div>`; };
+  const conSaldo = inact.filter(w => Math.abs(saldoHoy(w)) > 0.5).length;
   return `
     <div class="card filt">${filtroLugar()}${PUEDE_EQUIPO ? '<button class="btn" data-act="editW" data-id="0" style="width:100%">+ Agregar trabajador</button>'
       : '<div class="hint">Para dar de alta o cambiar sueldos se necesita el permiso “Nómina · equipo y sueldos”.</div>'}</div>
     ${porLugar(lista).map(g => `<div class="card"><h2>${esc(g.l)} <span class="u">${g.ws.length} activos</span></h2><div class="lst">${g.ws.map(fila).join('')}</div></div>`).join('')}
-    ${inact.length ? `<div class="card" style="opacity:.7"><h2>Dados de baja <span class="u">no aparecen en la nómina</span></h2><div class="lst">${inact.map(fila).join('')}</div></div>` : ''}`;
+    ${inact.length ? `<div class="card">
+      <button class="btn" data-act="verBajas" style="width:100%">${S.verBajas ? 'Ocultar' : 'Ver'} dados de baja (${inact.length})${conSaldo ? ` · ${conSaldo} con saldo pendiente` : ''}</button>
+      ${S.verBajas ? `<div class="hint" style="margin:8px 0">No aparecen en Registrar; en Resumen solo si tienen saldo.${PUEDE_EQUIPO ? ' Para reactivar a alguien, tócalo y marca “Activo”.' : ''}</div>
+        <div class="lst">${inact.map(filaBaja).join('')}</div>` : ''}
+    </div>` : ''}`;
 }
 
 function hojaTrabajador(id) {
   const w = id ? wById(id) : { nombre: '', puesto: '', lugar: S.lugar !== 'Todos' ? S.lugar : (LUGARES[0] || ''), forma: 'Efectivo', cuenta: '', activo: true, hist: [] };
-  const t = id ? tarifa(w, lunes(HOY)) : { salario: '', dias: 6 };
+  const t = !id ? { salario: '', dias: 6 } : w.activo ? tarifa(w, lunes(HOY)) : ultSueldo(w);
+  // Semanas que puede escoger como la última que trabajó (de su alta a esta); por omisión esta, o la que ya tenía
+  const lunHoy = lunes(HOY), semanas = [];
+  if (id) for (let l = lunHoy; l >= (w.alta || INICIO); l = addDays(l, -7)) semanas.push(l);
+  const ultima = w.baja ? addDays(w.baja, -7) : lunHoy;
   const lugares = LUGARES.includes(w.lugar) || !w.lugar ? LUGARES : [...LUGARES, w.lugar];
   abrirHoja(`
     <h3>${id ? 'Editar trabajador' : 'Nuevo trabajador'}</h3>
@@ -1095,6 +1124,9 @@ function hojaTrabajador(id) {
       <label style="display:flex;gap:10px;align-items:center;margin-top:14px;color:var(--text);font-size:15px"><input type="checkbox" id="e-solo" ${w.soloDesde ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--amb)"> Solo se le paga cuando se le registran días</label>
       <div class="hint">Para quien no viene todas las semanas (p. ej. solo los domingos con producción): la semana que trabaje se le ponen sus días en Falta › Días trabajados exactos; si no, esa semana no gana. ${w.soloDesde ? `Desde la semana del ${fCorta(w.soloDesde)}.` : 'Cuenta desde esta semana; las anteriores no cambian.'}</div>
       <label style="display:flex;gap:10px;align-items:center;margin-top:14px;color:var(--text);font-size:15px"><input type="checkbox" id="e-activo" ${w.activo ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--amb)"> Activo (aparece en la nómina)</label>
+      ${id ? `<div id="e-baja-box" class="f ${w.activo ? 'oculto' : ''}"><label>Última semana que trabajó</label>
+        <select id="e-baja">${semanas.map(l => `<option value="${isoDia(l)}" ${mismoDia(l, ultima) ? 'selected' : ''}>${wkLabel(l)}${mismoDia(l, lunHoy) ? ' (esta semana)' : ''}</option>`).join('')}</select>
+        <div class="hint">Esa semana se le paga normal (con sus faltas); desde la siguiente ya no gana. Las semanas anteriores no cambian.</div></div>` : ''}
       <div class="hint" style="margin-top:10px">${id ? `Si cambias el sueldo, cuenta desde esta semana (${wkLabel(lunes(HOY))}); las anteriores no cambian.`
         : `Entra a la nómina desde esta semana (${wkLabel(lunes(HOY))}).`}</div>
       <div class="res err f" id="e-err"></div>
@@ -1111,16 +1143,21 @@ async function guardarW(id, confirmado) {
   const err = !nombre ? 'Falta el nombre' : !lugar ? 'Escribe el lugar nuevo' : !(sal > 0) ? 'Falta el sueldo semanal'
     : !(dias > 0 && dias <= 7 && Math.round(dias * 2) === dias * 2) ? 'Días por semana: de 0.5 a 7 (de medio en medio)' : '';
   if (err) { g('err').textContent = err; return; }
-  const w0 = id ? wById(id) : null;
-  if (w0 && w0.activo && !g('activo').checked && !confirmado) {
-    const s = saldoHoy(w0);
-    if (Math.abs(s) > 0.5) { g('err').innerHTML = `${esc(w0.nombre)} tiene ${s > 0 ? 'pendiente por pagar' : 'un préstamo de'} <b>${money(Math.abs(s))}</b>. <button class="btn sm" data-act="guardarWForzar" data-id="${id}" style="margin-top:6px">Dar de baja de todos modos</button>`; return; }
+  const w0 = id ? wById(id) : null, activo = g('activo').checked;
+  // Baja: el lunes después de la última semana que trabajó
+  const baja = w0 && !activo && g('baja') ? isoDia(addDays(deIso(g('baja').value), 7)) : null;
+  if (w0 && !activo && !confirmado && (w0.activo || !w0.baja || isoDia(w0.baja) !== baja)) {
+    // Cómo queda su saldo con esa fecha de baja: si le deben o debe, se avisa (y sigue en Resumen hasta quedar al corriente)
+    const b = lunes(deIso(baja)), ant = w0.hist.filter(h => h.desde < b);
+    while (ant.length > 1 && !(ant[ant.length - 1].salario > 0)) ant.pop();
+    const s = saldoHoy({ ...w0, hist: [...ant, { desde: b, salario: 0, dias: ultSueldo(w0).dias }] });
+    if (Math.abs(s) > 0.5) { g('err').innerHTML = `Con esa fecha, ${esc(w0.nombre)} queda con ${s > 0 ? 'pendiente por pagar' : 'un préstamo de'} <b>${money(Math.abs(s))}</b>. Seguirá saliendo en Resumen, en “Dados de baja con saldo”, hasta quedar al corriente. <button class="btn sm" data-act="guardarWForzar" data-id="${id}" style="margin-top:6px">Dar de baja de todos modos</button>`; return; }
   }
   guardando = true;
   const b = g('ok'); b.disabled = true; b.textContent = 'Guardando…'; g('err').textContent = '';
   try {
     await Sesion.api({ action: 'nomina_trabajador', datos: { id: id || null, nombre, puesto: g('puesto').value.trim(), lugar,
-      forma: g('forma').value, cuenta: g('cuenta').value.trim(), activo: g('activo').checked, solo_registro: g('solo').checked, salario: sal, dias } });
+      forma: g('forma').value, cuenta: g('cuenta').value.trim(), activo, baja, solo_registro: g('solo').checked, salario: sal, dias } });
     await cargar();
     cerrarHoja(); render(); aviso('✓ Trabajador guardado');
   } catch (e) {
@@ -1204,6 +1241,7 @@ document.addEventListener('click', e => {
     case 'anular': hojaAnular(b.dataset.id); break;
     case 'anularOk': anular(b.dataset.id); break;
     case 'editW': if (PUEDE_EQUIPO) hojaTrabajador(id || null); break;
+    case 'verBajas': S.verBajas = !S.verBajas; render(); break;
     case 'guardarW': guardarW(id || null); break;
     case 'guardarWForzar': guardarW(id, true); break;
     case 'cerrar': if (!guardando) cerrarHoja(); break;
@@ -1223,6 +1261,7 @@ document.addEventListener('input', e => {
   else { R[k] = e.target.value; refrescar(); }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'e-activo' && $('#e-baja-box')) $('#e-baja-box').classList.toggle('oculto', e.target.checked);
   if (e.target.id === 'e-lugar') $('#e-lugar-nuevo').classList.toggle('oculto', e.target.value !== '__nuevo');
   if (e.target.id === 'p-fecha') fechaPago(e.target.value);
 });
